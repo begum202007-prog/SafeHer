@@ -72,7 +72,7 @@ interface LiveTrackAndPoliceProps {
 }
 
 const DEFAULT_CENTER = { lat: 20.5937, lng: 78.9629 };
-const GOOGLE_MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+const BUILD_TIME_MAPS_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
 
 interface CameraFocusRequest {
   lat: number;
@@ -342,9 +342,36 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
   const policeInFlightRef = useRef<Promise<PoliceStation[]> | null>(null);
   const safeRouteSectionRef = useRef<HTMLDivElement | null>(null);
 
+  const [mapsApiKey, setMapsApiKey] = useState<string>(BUILD_TIME_MAPS_KEY);
+  const [resolvingMapsKey, setResolvingMapsKey] = useState<boolean>(!BUILD_TIME_MAPS_KEY);
   const [cameraFocus, setCameraFocus] = useState<CameraFocusRequest | null>(null);
   const [userInfoOpen, setUserInfoOpen] = useState(false);
   const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (BUILD_TIME_MAPS_KEY) return;
+    let active = true;
+    fetch('/api/maps-config', { headers: { Accept: 'application/json' } })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const text = await res.text();
+        return JSON.parse(text) as { apiKey?: string };
+      })
+      .then((data) => {
+        if (!active) return;
+        const key = typeof data?.apiKey === 'string' ? data.apiKey.trim() : '';
+        if (key) {
+          setMapsApiKey(key);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setResolvingMapsKey(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const triggerCameraFocus = (lat: number, lng: number, zoom: number) => {
     setCameraFocus({ lat, lng, zoom, nonce: Date.now() + Math.random() });
@@ -879,9 +906,9 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
 
       {/* Interactive Google Map */}
       <div className="rounded-3xl overflow-hidden border border-slate-200 bg-slate-100 shadow-sm">
-        {GOOGLE_MAPS_API_KEY ? (
+        {mapsApiKey ? (
           <APIProvider
-            apiKey={GOOGLE_MAPS_API_KEY}
+            apiKey={mapsApiKey}
             language="en"
             region="IN"
             libraries={['marker', 'routes', 'places']}
@@ -993,14 +1020,19 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
             </div>
             <MapApiStatusWatcher />
           </APIProvider>
+        ) : resolvingMapsKey ? (
+          <div className="w-full h-[360px] sm:h-[440px] flex flex-col items-center justify-center p-6 text-center bg-slate-100 text-slate-600 space-y-2">
+            <Loader2 className="w-7 h-7 animate-spin text-pink-600" />
+            <p className="text-sm font-semibold text-slate-700">Loading Google Map...</p>
+          </div>
         ) : (
           <div className="w-full h-[320px] flex flex-col items-center justify-center p-6 text-center bg-slate-100 text-slate-700 space-y-2">
             <MapPin className="w-8 h-8 text-pink-600" />
             <p className="text-sm font-bold text-slate-900">
-              Google Maps API key not detected in browser build.
+              Interactive map is currently unavailable.
             </p>
             <p className="text-xs text-slate-600 max-w-md">
-              Set <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code> in Secrets and restart the server to render the interactive Google Map.
+              You can still search your address above and share your live GPS coordinates.
             </p>
           </div>
         )}

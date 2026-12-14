@@ -274,6 +274,13 @@ async function startServer() {
     });
   });
 
+  app.get('/api/maps-config', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      apiKey: getGoogleMapsApiKey() || '',
+    });
+  });
+
   app.get('/api/geocode', async (req: Request, res: Response) => {
     const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 200) : '';
     const nearLat = req.query.lat !== undefined ? Number(req.query.lat) : NaN;
