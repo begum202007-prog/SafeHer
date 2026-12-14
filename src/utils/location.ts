@@ -26,6 +26,21 @@ function checkAndNotifyQuotaExceeded(status: number, payload?: unknown): boolean
   return false;
 }
 
+async function safeParseJson<T>(res: Response): Promise<T | null> {
+  try {
+    const text = await res.text();
+    if (!text) return null;
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
+function isCoordinateOnlyText(text: string | undefined | null): boolean {
+  if (!text) return true;
+  return /^\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*$/.test(text);
+}
+
 function requestPosition(options: PositionOptions): Promise<GpsPosition> {
   return new Promise((resolve, reject) => {
     if (!('geolocation' in navigator)) {
@@ -365,40 +380,268 @@ function formatNominatimParts(
   };
 }
 
+function dedupeAddressParts(parts: Array<string | undefined | null>): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of parts) {
+    const cleaned = raw?.trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(cleaned);
+  }
+  return result;
+}
+
+async function reverseGeocodeViaArcGis(
+  latitude: number,
+  longitude: number,
+): Promise<LiveAddress | null> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 7000);
+    const url = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?f=json&location=${longitude.toFixed(6)},${latitude.toFixed(6)}&langCode=en`;
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+    if (!response.ok) return null;
+
+    const data = await safeParseJson<{
+      address?: {
+        Match_addr?: string;
+        LongLabel?: string;
+        ShortLabel?: string;
+        PlaceName?: string;
+        Address?: string;
+        Neighborhood?: string;
+        District?: string;
+        City?: string;
+        Subregion?: string;
+        Region?: string;
+        Postal?: string;
+      };
+    }>(response);
+    const a = data?.address;
+    if (!a) return null;
+
+    const cityCandidate =
+      a.City && !/^ward\s+\d+$/i.test(a.City.trim())
+        ? a.City
+        : a.Subregion || a.City;
+
+    const parts = dedupeAddressParts([
+      a.PlaceName,
+      a.Address,
+      a.Neighborhood,
+      a.District,
+      cityCandidate,
+      a.Subregion && cityCandidate !== a.Subregion ? a.Subregion : undefined,
+      a.Region,
+      a.Postal,
+    ]);
+
+    const cleanLong = (a.LongLabel || '').replace(/,\s*(IND|India)$/i, '').trim();
+    const formatted =
+      parts.length >= 2
+        ? parts.join(', ')
+        : !isCoordinateOnlyText(cleanLong)
+          ? cleanLong
+          : a.Match_addr || '';
+
+    if (!formatted || isCoordinateOnlyText(formatted)) return null;
+
+    const shortParts = dedupeAddressParts([
+      a.PlaceName || a.Address || a.District || a.Neighborhood || a.ShortLabel,
+      cityCandidate || a.Subregion || a.Region,
+    ]);
+
+    return {
+      formatted,
+      shortName: shortParts.join(', ') || formatted,
+      city: cityCandidate || a.Subregion,
+      state: a.Region,
+      postcode: a.Postal,
+      latitude,
+      longitude,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function reverseGeocodeViaPhoton(
+  latitude: number,
+  longitude: number,
+): Promise<LiveAddress | null> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 7000);
+    const url = `https://photon.komoot.io/reverse?lat=${latitude.toFixed(6)}&lon=${longitude.toFixed(6)}`;
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+    if (!response.ok) return null;
+
+    const data = await safeParseJson<{
+      features?: Array<{ properties?: Record<string, string | undefined> }>;
+    }>(response);
+    const p = data?.features?.[0]?.properties;
+    if (!p) return null;
+
+    const namePart = p.name && p.name !== p.postcode ? p.name : undefined;
+    const cityPart = p.city || p.county;
+    const parts = dedupeAddressParts([
+      namePart,
+      p.street,
+      p.locality,
+      p.district,
+      cityPart,
+      p.state,
+      p.postcode,
+    ]);
+
+    const formatted = parts.join(', ');
+    if (!formatted || isCoordinateOnlyText(formatted)) return null;
+
+    const shortParts = dedupeAddressParts([
+      namePart || p.street || p.locality || p.district,
+      cityPart || p.state,
+    ]);
+
+    return {
+      formatted,
+      shortName: shortParts.join(', ') || formatted,
+      city: cityPart,
+      state: p.state,
+      postcode: p.postcode,
+      latitude,
+      longitude,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function reverseGeocodeViaBigDataCloud(
+  latitude: number,
+  longitude: number,
+): Promise<LiveAddress | null> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 7000);
+    const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude.toFixed(6)}&longitude=${longitude.toFixed(6)}&localityLanguage=en`;
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+    if (!response.ok) return null;
+
+    const data = await safeParseJson<{
+      locality?: string;
+      city?: string;
+      principalSubdivision?: string;
+      postcode?: string;
+      countryName?: string;
+      localityInfo?: {
+        administrative?: Array<{ name?: string; order?: number }>;
+      };
+    }>(response);
+    if (!data) return null;
+
+    const adminParts = (data.localityInfo?.administrative || [])
+      .slice()
+      .sort((a, b) => (b.order || 0) - (a.order || 0))
+      .map((item) => item.name)
+      .filter((name): name is string => Boolean(name && !/^india$/i.test(name.trim())))
+      .slice(0, 3);
+
+    const parts = dedupeAddressParts([
+      data.locality,
+      data.city,
+      ...adminParts,
+      data.principalSubdivision,
+      data.postcode,
+    ]);
+    const formatted = parts.join(', ');
+    if (!formatted || isCoordinateOnlyText(formatted)) return null;
+
+    const shortParts = dedupeAddressParts([
+      data.locality || adminParts[0],
+      data.city || data.principalSubdivision,
+    ]);
+
+    return {
+      formatted,
+      shortName: shortParts.join(', ') || formatted,
+      city: data.city || data.locality,
+      state: data.principalSubdivision,
+      postcode: data.postcode,
+      latitude,
+      longitude,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function reverseGeocodePoint(
   latitude: number,
   longitude: number,
 ): Promise<LiveAddress | null> {
   const cacheKey = `${latitude.toFixed(4)},${longitude.toFixed(4)}`;
   const cached = pointAddressCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached && !isCoordinateOnlyText(cached.formatted)) return cached;
 
-  // 1. Try server-side cached & paced reverse geocoder first (sets proper User-Agent & avoids 429)
+  // 1. Try server-side cached reverse geocoder first when backend API is present
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 9000);
+    const timer = window.setTimeout(() => controller.abort(), 7000);
     const apiRes = await fetch(
       `/api/reverse-geocode?lat=${latitude.toFixed(6)}&lng=${longitude.toFixed(6)}`,
       { signal: controller.signal },
     );
     window.clearTimeout(timer);
-    if (apiRes.ok) {
-      const data = (await apiRes.json()) as LiveAddress;
-      if (data?.formatted) {
-        pointAddressCache.set(cacheKey, data);
-        return data;
-      }
-    } else {
-      const errBody = await apiRes.json().catch(() => null);
-      checkAndNotifyQuotaExceeded(apiRes.status, errBody);
+    const payload = await safeParseJson<LiveAddress & { error?: { status?: string } }>(apiRes);
+    if (apiRes.ok && payload?.formatted && !isCoordinateOnlyText(payload.formatted)) {
+      pointAddressCache.set(cacheKey, payload);
+      return payload;
     }
+    checkAndNotifyQuotaExceeded(apiRes.status, payload);
   } catch {
-    // Fall back to direct Photon/Nominatim below
+    // Fall through to direct CORS-enabled reverse geocoders below
   }
 
+  // 2. Direct ArcGIS World GeocodeServer (CORS-enabled, rich street/landmark/colony details)
+  const arcResult = await reverseGeocodeViaArcGis(latitude, longitude);
+  if (arcResult) {
+    pointAddressCache.set(cacheKey, arcResult);
+    return arcResult;
+  }
+
+  // 3. Direct Photon (Komoot OpenStreetMap reverse geocoder, CORS-enabled)
+  const photonResult = await reverseGeocodeViaPhoton(latitude, longitude);
+  if (photonResult) {
+    pointAddressCache.set(cacheKey, photonResult);
+    return photonResult;
+  }
+
+  // 4. Direct BigDataCloud browser reverse geocoder (CORS-enabled)
+  const bdcResult = await reverseGeocodeViaBigDataCloud(latitude, longitude);
+  if (bdcResult) {
+    pointAddressCache.set(cacheKey, bdcResult);
+    return bdcResult;
+  }
+
+  // 5. Last-resort Nominatim attempt
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 8000);
+    const timer = window.setTimeout(() => controller.abort(), 7000);
     const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1&namedetails=1`;
     const response = await fetch(url, {
       headers: { Accept: 'application/json' },
@@ -407,8 +650,10 @@ export async function reverseGeocodePoint(
     window.clearTimeout(timer);
 
     if (!response.ok) return null;
-    const data = (await response.json()) as NominatimResponse;
+    const data = await safeParseJson<NominatimResponse>(response);
+    if (!data) return null;
     const resolved = formatNominatimParts(data.address, data.display_name, latitude, longitude, data.name);
+    if (isCoordinateOnlyText(resolved.formatted)) return null;
     pointAddressCache.set(cacheKey, resolved);
     return resolved;
   } catch {
@@ -437,7 +682,13 @@ export async function reverseGeocodeLocation(
     lastUserGeocodeTimestamp = now;
     return resolved;
   }
-  return cachedUserAddress;
+  if (
+    cachedUserAddress &&
+    haversineDistanceMeters(cachedUserAddress.latitude, cachedUserAddress.longitude, latitude, longitude) < 250
+  ) {
+    return cachedUserAddress;
+  }
+  return null;
 }
 
 interface OverpassElement {
@@ -570,29 +821,28 @@ export async function fetchNearbyPoliceStations(
   longitude: number,
   radiusMeters = 5000,
 ): Promise<PoliceStation[]> {
-  // 1. Primary: Google Maps Platform Places API (New) via server proxy
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 10000);
+    const timer = window.setTimeout(() => controller.abort(), 9000);
     const apiRes = await fetch(
       `/api/nearby-police?lat=${latitude.toFixed(6)}&lng=${longitude.toFixed(6)}&radius=${Math.round(radiusMeters)}`,
       { signal: controller.signal },
     );
     window.clearTimeout(timer);
-    const payload = (await apiRes.json().catch(() => ({}))) as {
+    const payload = await safeParseJson<{
       stations?: PoliceStation[];
       provider?: string;
       quotaExceeded?: boolean;
       fallbackToOsm?: boolean;
-    };
+    }>(apiRes);
     checkAndNotifyQuotaExceeded(apiRes.status, payload);
-    if (apiRes.ok && Array.isArray(payload.stations)) {
+    if (apiRes.ok && Array.isArray(payload?.stations)) {
       if (payload.stations.length > 0 || payload.provider === 'google_places') {
         return payload.stations;
       }
     }
   } catch {
-    // Fall through to Overpass/Nominatim backup
+    // Fall through to Overpass/ArcGIS/Nominatim backup
   }
 
   const query = `
@@ -626,7 +876,7 @@ out center tags;
         throw new Error(`Overpass API returned ${response.status}`);
       }
 
-      const data = (await response.json()) as { elements?: OverpassElement[] };
+      const data = (await safeParseJson<{ elements?: OverpassElement[] }>(response)) || {};
       const elements = data.elements || [];
 
       const seen = new Set<string>();
@@ -676,7 +926,61 @@ out center tags;
     return overpassStations;
   }
 
-  // Fallback to Nominatim bounded search if Overpass failed or returned 0 stations
+  // Fallback to ArcGIS Police Station POI search (CORS-friendly)
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 9000);
+    const arcUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&category=${encodeURIComponent('Police Station')}&location=${longitude.toFixed(6)},${latitude.toFixed(6)}&distance=${Math.round(radiusMeters)}&outFields=PlaceName,Place_addr,Phone&maxLocations=15`;
+    const arcRes = await fetch(arcUrl, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+    if (arcRes.ok) {
+      const arcData = await safeParseJson<{
+        candidates?: Array<{
+          address?: string;
+          location?: { x?: number; y?: number };
+          attributes?: { PlaceName?: string; Place_addr?: string; Phone?: string };
+        }>;
+      }>(arcRes);
+      const arcStations: PoliceStation[] = [];
+      const seen = new Set<string>();
+      for (let i = 0; i < (arcData?.candidates?.length || 0); i++) {
+        const c = arcData!.candidates![i];
+        const lat = Number(c.location?.y);
+        const lng = Number(c.location?.x);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        const dist = haversineDistanceMeters(latitude, longitude, lat, lng);
+        if (dist > radiusMeters * 1.35) continue;
+        const name = c.attributes?.PlaceName?.trim() || 'Police Station';
+        const key = `${name.toLowerCase()}_${lat.toFixed(4)}_${lng.toFixed(4)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const rawPhone = c.attributes?.Phone?.trim();
+        const phones = rawPhone ? [rawPhone] : [];
+        arcStations.push({
+          id: `arc_${i}_${lat.toFixed(4)}_${lng.toFixed(4)}`,
+          name,
+          address: (c.attributes?.Place_addr || c.address || '').replace(/,\s*(IND|India)$/i, '').trim(),
+          latitude: lat,
+          longitude: lng,
+          distanceMeters: dist,
+          phone: phones[0] || null,
+          phones,
+          directionsUrl: buildDirectionsLink(lat, lng),
+        });
+      }
+      arcStations.sort((a, b) => a.distanceMeters - b.distanceMeters);
+      if (arcStations.length > 0) {
+        return arcStations;
+      }
+    }
+  } catch {
+    // Try Nominatim fallback below
+  }
+
+  // Fallback to Nominatim bounded search if Overpass/ArcGIS yielded 0 stations
   try {
     const nominatimStations = await searchPoliceViaNominatim(latitude, longitude, radiusMeters);
     if (nominatimStations.length > 0 || overpassStations) {
@@ -731,10 +1035,10 @@ export async function geocodeDestination(
   const trimmed = query.trim();
   if (!trimmed) return [];
 
-  // 1. Try server-side geocoder first (Nominatim + Photon + Google Search grounding fallback)
+  // 1. Try server-side geocoder first when backend API is present
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 18000);
+    const timer = window.setTimeout(() => controller.abort(), 14000);
     const nearParams =
       typeof nearLat === 'number' && typeof nearLng === 'number'
         ? `&lat=${nearLat.toFixed(5)}&lng=${nearLng.toFixed(5)}`
@@ -744,18 +1048,16 @@ export async function geocodeDestination(
       { signal: controller.signal },
     );
     window.clearTimeout(timer);
-    if (apiRes.ok) {
-      const payload = (await apiRes.json()) as { places?: GeocodedPlace[] };
-      return payload.places || [];
-    } else {
-      const errBody = await apiRes.json().catch(() => null);
-      checkAndNotifyQuotaExceeded(apiRes.status, errBody);
+    const payload = await safeParseJson<{ places?: GeocodedPlace[] }>(apiRes);
+    if (apiRes.ok && Array.isArray(payload?.places)) {
+      return payload.places;
     }
+    checkAndNotifyQuotaExceeded(apiRes.status, payload);
   } catch {
-    // Fall back to direct Photon / Nominatim below if server endpoint unreachable
+    // Fall back to direct Photon / ArcGIS below if server endpoint unreachable
   }
 
-  // 2. Direct Photon fallback
+  // 2. Direct Photon fallback (CORS-enabled)
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 8000);
@@ -769,23 +1071,21 @@ export async function geocodeDestination(
     );
     window.clearTimeout(timer);
     if (pRes.ok) {
-      const pData = (await pRes.json()) as {
+      const pData = await safeParseJson<{
         features?: Array<{
           geometry?: { coordinates?: [number, number] };
           properties?: Record<string, string | undefined>;
         }>;
-      };
+      }>(pRes);
       const photonPlaces: GeocodedPlace[] = [];
-      for (const feat of pData.features || []) {
+      for (const feat of pData?.features || []) {
         const coords = feat.geometry?.coordinates;
         if (!coords || coords.length < 2) continue;
         const lng = Number(coords[0]);
         const lat = Number(coords[1]);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
         const p = feat.properties || {};
-        const label = [p.name, p.street, p.city || p.district || p.county, p.state]
-          .filter(Boolean)
-          .join(', ');
+        const label = dedupeAddressParts([p.name, p.street, p.city || p.district || p.county, p.state]).join(', ');
         photonPlaces.push({
           name: label || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
           latitude: lat,
@@ -795,47 +1095,87 @@ export async function geocodeDestination(
       if (photonPlaces.length > 0) return photonPlaces;
     }
   } catch {
-    // Try direct Nominatim fallback below
+    // Try ArcGIS fallback below
   }
 
-  let viewboxParam = '';
-  if (typeof nearLat === 'number' && typeof nearLng === 'number') {
-    const left = (nearLng - 0.35).toFixed(4);
-    const right = (nearLng + 0.35).toFixed(4);
-    const top = (nearLat + 0.35).toFixed(4);
-    const bottom = (nearLat - 0.35).toFixed(4);
-    viewboxParam = `&viewbox=${left},${top},${right},${bottom}`;
+  // 3. Direct ArcGIS World GeocodeServer fallback (CORS-enabled)
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 8000);
+    const locParam =
+      typeof nearLat === 'number' && typeof nearLng === 'number'
+        ? `&location=${nearLng.toFixed(5)},${nearLat.toFixed(5)}&distance=35000`
+        : '';
+    const arcRes = await fetch(
+      `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&SingleLine=${encodeURIComponent(trimmed)}${locParam}&outFields=PlaceName,Place_addr,Type&maxLocations=6`,
+      { headers: { Accept: 'application/json' }, signal: controller.signal },
+    );
+    window.clearTimeout(timer);
+    if (arcRes.ok) {
+      const arcData = await safeParseJson<{
+        candidates?: Array<{
+          address?: string;
+          location?: { x?: number; y?: number };
+          attributes?: { PlaceName?: string; Place_addr?: string };
+        }>;
+      }>(arcRes);
+      const arcPlaces: GeocodedPlace[] = [];
+      for (const c of arcData?.candidates || []) {
+        const lat = Number(c.location?.y);
+        const lng = Number(c.location?.x);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        const label = dedupeAddressParts([c.attributes?.PlaceName, c.attributes?.Place_addr || c.address]).join(', ');
+        if (label) {
+          arcPlaces.push({ name: label, latitude: lat, longitude: lng });
+        }
+      }
+      if (arcPlaces.length > 0) return arcPlaces;
+    }
+  } catch {
+    // Try Nominatim fallback below
   }
 
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 10000);
-  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(trimmed)}${viewboxParam}&addressdetails=1&limit=5`;
+  // 4. Last-resort Nominatim search
+  try {
+    let viewboxParam = '';
+    if (typeof nearLat === 'number' && typeof nearLng === 'number') {
+      const left = (nearLng - 0.35).toFixed(4);
+      const right = (nearLng + 0.35).toFixed(4);
+      const top = (nearLat + 0.35).toFixed(4);
+      const bottom = (nearLat - 0.35).toFixed(4);
+      viewboxParam = `&viewbox=${left},${top},${right},${bottom}`;
+    }
 
-  const response = await fetch(url, {
-    headers: { Accept: 'application/json' },
-    signal: controller.signal,
-  });
-  window.clearTimeout(timer);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 8000);
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(trimmed)}${viewboxParam}&addressdetails=1&limit=5`;
 
-  if (!response.ok) {
-    throw new Error(`Destination lookup returned ${response.status}`);
-  }
-
-  const data = (await response.json()) as NominatimResponse[];
-  const places: GeocodedPlace[] = [];
-
-  for (const item of data) {
-    const lat = Number(item.lat);
-    const lng = Number(item.lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-    const addr = formatNominatimParts(item.address, item.display_name, lat, lng);
-    places.push({
-      name: item.name ? `${item.name} — ${addr.shortName}` : addr.formatted,
-      latitude: lat,
-      longitude: lng,
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
     });
+    window.clearTimeout(timer);
+
+    if (!response.ok) return [];
+
+    const data = (await safeParseJson<NominatimResponse[]>(response)) || [];
+    const places: GeocodedPlace[] = [];
+
+    for (const item of data) {
+      const lat = Number(item.lat);
+      const lng = Number(item.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const addr = formatNominatimParts(item.address, item.display_name, lat, lng);
+      places.push({
+        name: item.name ? `${item.name} — ${addr.shortName}` : addr.formatted,
+        latitude: lat,
+        longitude: lng,
+      });
+    }
+    return places;
+  } catch {
+    return [];
   }
-  return places;
 }
 
 interface OsrmRouteStep {
@@ -869,15 +1209,11 @@ async function fetchOsrmRoutes(
       { signal: controller.signal },
     );
     window.clearTimeout(timer);
-    if (apiRes.ok) {
-      const json = (await apiRes.json()) as { routes?: OsrmRoute[] };
-      if (json.routes && json.routes.length > 0) {
-        return json.routes;
-      }
-    } else {
-      const errBody = await apiRes.json().catch(() => null);
-      checkAndNotifyQuotaExceeded(apiRes.status, errBody);
+    const json = await safeParseJson<{ routes?: OsrmRoute[] }>(apiRes);
+    if (apiRes.ok && json?.routes && json.routes.length > 0) {
+      return json.routes;
     }
+    checkAndNotifyQuotaExceeded(apiRes.status, json);
   } catch {
     // Fall back to direct public OSRM endpoints below
   }

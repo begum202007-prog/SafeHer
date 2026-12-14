@@ -43,6 +43,7 @@ import {
   resolveMissingStationAddresses,
   type GeocodedPlace,
 } from '../utils/location';
+import { FallbackOsmMap } from './FallbackOsmMap';
 import { PoliceControlRoomCard } from './PoliceControlRoomCard';
 
 interface LiveTrackAndPoliceProps {
@@ -148,22 +149,18 @@ const MapViewportController: React.FC<MapViewportControllerProps> = ({
   return null;
 };
 
-const MapApiStatusWatcher: React.FC = () => {
+const MapApiStatusWatcher: React.FC<{ onFatalError: () => void }> = ({ onFatalError }) => {
   const status = useApiLoadingStatus();
 
   useEffect(() => {
     if (status === APILoadingStatus.AUTH_FAILURE) {
       window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+      onFatalError();
+    } else if (status === APILoadingStatus.FAILED) {
+      onFatalError();
     }
-  }, [status]);
+  }, [status, onFatalError]);
 
-  if (status === APILoadingStatus.FAILED || status === APILoadingStatus.AUTH_FAILURE) {
-    return (
-      <div className="bg-amber-50 border-t border-amber-200 px-4 py-2 text-xs text-amber-950 font-medium">
-        Interactive Google Map tiles could not be loaded right now. Use the live address, coordinates, and direct Google Maps links above.
-      </div>
-    );
-  }
   return null;
 };
 
@@ -344,14 +341,30 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
 
   const [mapsApiKey, setMapsApiKey] = useState<string>(BUILD_TIME_MAPS_KEY);
   const [resolvingMapsKey, setResolvingMapsKey] = useState<boolean>(!BUILD_TIME_MAPS_KEY);
+  const [googleMapFailed, setGoogleMapFailed] = useState<boolean>(false);
   const [cameraFocus, setCameraFocus] = useState<CameraFocusRequest | null>(null);
   const [userInfoOpen, setUserInfoOpen] = useState(false);
   const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
 
   useEffect(() => {
+    const onQuotaOrAuthFailure = () => {
+      setGoogleMapFailed(true);
+    };
+    window.addEventListener('gmp-quota-exceeded', onQuotaOrAuthFailure);
+    return () => {
+      window.removeEventListener('gmp-quota-exceeded', onQuotaOrAuthFailure);
+    };
+  }, []);
+
+  useEffect(() => {
     if (BUILD_TIME_MAPS_KEY) return;
     let active = true;
-    fetch('/api/maps-config', { headers: { Accept: 'application/json' } })
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3500);
+    fetch('/api/maps-config', {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    })
       .then(async (res) => {
         if (!res.ok) return null;
         const text = await res.text();
@@ -366,10 +379,13 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
       })
       .catch(() => {})
       .finally(() => {
+        window.clearTimeout(timer);
         if (active) setResolvingMapsKey(false);
       });
     return () => {
       active = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, []);
 
@@ -904,9 +920,9 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
         </div>
       </div>
 
-      {/* Interactive Google Map */}
+      {/* Interactive Map (Google Maps when key is active, OpenStreetMap fallback when hosted without key) */}
       <div className="rounded-3xl overflow-hidden border border-slate-200 bg-slate-100 shadow-sm">
-        {mapsApiKey ? (
+        {mapsApiKey && !googleMapFailed ? (
           <APIProvider
             apiKey={mapsApiKey}
             language="en"
@@ -1018,23 +1034,28 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
                 )}
               </GoogleMap>
             </div>
-            <MapApiStatusWatcher />
+            <MapApiStatusWatcher onFatalError={() => setGoogleMapFailed(true)} />
           </APIProvider>
         ) : resolvingMapsKey ? (
           <div className="w-full h-[360px] sm:h-[440px] flex flex-col items-center justify-center p-6 text-center bg-slate-100 text-slate-600 space-y-2">
             <Loader2 className="w-7 h-7 animate-spin text-pink-600" />
-            <p className="text-sm font-semibold text-slate-700">Loading Google Map...</p>
+            <p className="text-sm font-semibold text-slate-700">Loading map...</p>
           </div>
         ) : (
-          <div className="w-full h-[320px] flex flex-col items-center justify-center p-6 text-center bg-slate-100 text-slate-700 space-y-2">
-            <MapPin className="w-8 h-8 text-pink-600" />
-            <p className="text-sm font-bold text-slate-900">
-              Interactive map is currently unavailable.
-            </p>
-            <p className="text-xs text-slate-600 max-w-md">
-              You can still search your address above and share your live GPS coordinates.
-            </p>
-          </div>
+          <FallbackOsmMap
+            gps={gps}
+            liveAddress={liveAddress}
+            isTracking={isTracking}
+            isManualLocation={isManualLocation}
+            trail={trail}
+            stations={stations}
+            routeOptions={routeOptions}
+            selectedRouteId={selectedRouteId}
+            cameraFocus={cameraFocus}
+            selectedStationId={selectedStationId}
+            onSelectRoute={setSelectedRouteId}
+            onSetManualLocation={(lat, lng) => onSetManualLocation(lat, lng)}
+          />
         )}
       </div>
 
