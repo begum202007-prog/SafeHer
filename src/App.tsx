@@ -49,15 +49,25 @@ import {
   buildGoogleMapsLink,
   fetchNearbyPoliceStations,
   getCurrentGpsPosition,
+  getFreshHighAccuracyPosition,
+  haversineDistanceMeters,
+  refineGpsInBackground,
   reverseGeocodeLocation,
 } from './utils/location';
 import { sirenEngine } from './utils/siren';
+
+interface SavedLandmark {
+  label: string;
+  latitude: number;
+  longitude: number;
+}
 
 const STORAGE_KEYS = {
   lang: 'womensafe_lang',
   profile: 'womensafe_guest_profile',
   contacts: 'womensafe_guest_contacts',
   history: 'womensafe_guest_history',
+  landmarks: 'womensafe_saved_landmarks',
 } as const;
 
 const DEFAULT_PROFILE: UserProfile = {
@@ -111,9 +121,14 @@ export default function App() {
   const [resolvingAddress, setResolvingAddress] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [isTracking, setIsTracking] = useState(false);
+  const [isManualLocation, setIsManualLocation] = useState(false);
+  const [refreshingGps, setRefreshingGps] = useState(false);
   const [trail, setTrail] = useState<[number, number][]>([]);
   const [nearbyStations, setNearbyStations] = useState<PoliceStation[]>([]);
   const watchIdRef = useRef<number | null>(null);
+  const manualOverrideRef = useRef(false);
+  const manualLabelRef = useRef<string | null>(null);
+  const lastGeocodedAccuracyRef = useRef<number>(Infinity);
 
   // SOS, Countdown & Siren State
   const [sosCountdown, setSosCountdown] = useState<number | null>(null);
@@ -125,6 +140,7 @@ export default function App() {
   const [activeAlertId, setActiveAlertId] = useState<string | null>(null);
   const [sirenActive, setSirenActive] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
 
   // Fake Call Simulator State
   const [fakePresetIdx, setFakePresetIdx] = useState(0);
@@ -150,6 +166,15 @@ export default function App() {
     localStorage.setItem(STORAGE_KEYS.lang, JSON.stringify(language));
     document.documentElement.lang = language;
   }, [language]);
+
+  // Google Maps Platform Demo Key Quota Listener
+  useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => {
+      window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    };
+  }, []);
 
   // Auth Readiness Gate
   useEffect(() => {
@@ -217,9 +242,11 @@ export default function App() {
       try {
         if ('permissions' in navigator && navigator.permissions?.query) {
           const perm = await navigator.permissions.query({ name: 'geolocation' });
-          if (perm.state === 'granted') {
+          if (perm.state === 'granted' && !manualOverrideRef.current) {
             const pos = await getCurrentGpsPosition();
-            if (active) updateGpsPoint(pos);
+            if (active && !manualOverrideRef.current) {
+              updateGpsPoint(pos);
+            }
           }
         }
       } catch {
@@ -231,25 +258,76 @@ export default function App() {
     };
   }, []);
 
-  // Reverse geocode coordinates to human-readable street address whenever GPS updates
+  const findSavedLandmarkLabel = (latitude: number, longitude: number): string | null => {
+    const saved = loadLocal<SavedLandmark[]>(STORAGE_KEYS.landmarks, []);
+    let bestLabel: string | null = null;
+    let bestDist = Infinity;
+    for (const item of saved) {
+      const dist = haversineDistanceMeters(latitude, longitude, item.latitude, item.longitude);
+      if (dist <= 250 && dist < bestDist) {
+        bestDist = dist;
+        bestLabel = item.label;
+      }
+    }
+    return bestLabel;
+  };
+
+  const mergeLandmarkIntoAddress = (
+    addr: LiveAddress | null,
+    latitude: number,
+    longitude: number,
+    explicitLabel?: string | null,
+  ): LiveAddress | null => {
+    const landmarkLabel = explicitLabel || findSavedLandmarkLabel(latitude, longitude);
+    if (!landmarkLabel) return addr;
+    if (!addr) {
+      return {
+        formatted: landmarkLabel,
+        shortName: landmarkLabel,
+        latitude,
+        longitude,
+      };
+    }
+    const primaryToken = landmarkLabel.split(',')[0].trim().toLowerCase();
+    if (primaryToken && addr.formatted.toLowerCase().includes(primaryToken)) {
+      return addr;
+    }
+    return {
+      ...addr,
+      formatted: `${landmarkLabel} (${addr.formatted})`,
+      shortName: landmarkLabel.split(',')[0].trim() || landmarkLabel,
+    };
+  };
+
+  // Reverse geocode coordinates to human-readable street/landmark address whenever GPS moves or accuracy improves
   useEffect(() => {
     if (!gps) return;
     let cancelled = false;
+    const accuracyImproved =
+      Number.isFinite(gps.accuracy) && gps.accuracy < lastGeocodedAccuracyRef.current * 0.7;
+    const explicitLabel = isManualLocation ? manualLabelRef.current : null;
+    if (explicitLabel) {
+      setLiveAddress((prev) => mergeLandmarkIntoAddress(prev, gps.latitude, gps.longitude, explicitLabel));
+    }
     setResolvingAddress(true);
-    void reverseGeocodeLocation(gps.latitude, gps.longitude).then((addr) => {
+    void reverseGeocodeLocation(gps.latitude, gps.longitude, accuracyImproved || isManualLocation).then((addr) => {
       if (!cancelled) {
-        if (addr) setLiveAddress(addr);
+        const merged = mergeLandmarkIntoAddress(addr, gps.latitude, gps.longitude, explicitLabel);
+        if (merged) {
+          setLiveAddress(merged);
+          lastGeocodedAccuracyRef.current = gps.accuracy;
+        }
         setResolvingAddress(false);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [gps?.latitude, gps?.longitude]);
+  }, [gps?.latitude, gps?.longitude, gps?.accuracy, isManualLocation]);
 
-  // Preload nearest police station silently once GPS locks if list is empty
+  // Preload nearest police station silently once GPS locks if user hasn't loaded any or location shifted meaningfully
   useEffect(() => {
-    if (!gps || nearbyStations.length > 0) return;
+    if (!gps) return;
     let cancelled = false;
     void fetchNearbyPoliceStations(gps.latitude, gps.longitude, 10000)
       .then((list) => {
@@ -263,7 +341,18 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [gps?.latitude, gps?.longitude, nearbyStations.length]);
+  }, [gps?.latitude, gps?.longitude]);
+
+  // Automatically refine coarse network/Wi-Fi fixes in the background until real satellite GPS locks (<45m)
+  useEffect(() => {
+    if (!gps || isManualLocation || isTracking || gps.accuracy <= 65) return;
+    const stopRefine = refineGpsInBackground((betterPos) => {
+      if (!manualOverrideRef.current) {
+        updateGpsPoint(betterPos);
+      }
+    }, gps.accuracy, 45, 25000);
+    return stopRefine;
+  }, [gps?.timestamp, gps?.accuracy, isManualLocation, isTracking]);
 
   // Clean up GPS watch, countdowns, siren, and fake ringtone on unmount
   useEffect(() => {
@@ -283,7 +372,19 @@ export default function App() {
   }, []);
 
   const updateGpsPoint = (pos: GpsPosition) => {
-    setGps(pos);
+    setGps((prev) => {
+      // Prevent noisy cell-tower readings from overwriting a sharp satellite lock
+      if (
+        prev &&
+        !manualOverrideRef.current &&
+        prev.accuracy <= 90 &&
+        pos.accuracy > Math.max(250, prev.accuracy * 4) &&
+        pos.timestamp - prev.timestamp < 180000
+      ) {
+        return prev;
+      }
+      return pos;
+    });
     setGpsError(null);
     setTrail((prev) => {
       const last = prev[prev.length - 1];
@@ -298,11 +399,73 @@ export default function App() {
     });
   };
 
+  const handleRefreshPreciseGps = async () => {
+    manualOverrideRef.current = false;
+    manualLabelRef.current = null;
+    setIsManualLocation(false);
+    setRefreshingGps(true);
+    setGpsError(null);
+    try {
+      const fresh = await getFreshHighAccuracyPosition();
+      lastGeocodedAccuracyRef.current = Infinity;
+      setGps(fresh);
+      setTrail((prev) => [...prev.slice(-120), [fresh.latitude, fresh.longitude]]);
+      const freshAddr = await reverseGeocodeLocation(fresh.latitude, fresh.longitude, true);
+      const merged = mergeLandmarkIntoAddress(freshAddr, fresh.latitude, fresh.longitude, null);
+      if (merged) setLiveAddress(merged);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to refresh GPS location.';
+      setGpsError(msg);
+      showToast(msg);
+    } finally {
+      setRefreshingGps(false);
+    }
+  };
+
+  const handleSetManualLocation = async (
+    latitude: number,
+    longitude: number,
+    customLabel?: string,
+  ) => {
+    if (watchIdRef.current !== null && 'geolocation' in navigator) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+      setIsTracking(false);
+    }
+    manualOverrideRef.current = true;
+    manualLabelRef.current = customLabel ?? null;
+    setIsManualLocation(true);
+    setGpsError(null);
+    lastGeocodedAccuracyRef.current = Infinity;
+
+    if (customLabel) {
+      const saved = loadLocal<SavedLandmark[]>(STORAGE_KEYS.landmarks, []);
+      const filtered = saved.filter(
+        (item) => haversineDistanceMeters(latitude, longitude, item.latitude, item.longitude) > 150,
+      );
+      const updated: SavedLandmark[] = [{ label: customLabel, latitude, longitude }, ...filtered].slice(0, 12);
+      localStorage.setItem(STORAGE_KEYS.landmarks, JSON.stringify(updated));
+    }
+
+    const calibratedPos: GpsPosition = {
+      latitude,
+      longitude,
+      accuracy: 10,
+      speed: null,
+      heading: null,
+      timestamp: Date.now(),
+    };
+    setGps(calibratedPos);
+    setTrail([[latitude, longitude]]);
+  };
+
   const handleStartTracking = () => {
     if (!('geolocation' in navigator)) {
       setGpsError('Geolocation is not supported by this browser.');
       return;
     }
+    manualOverrideRef.current = false;
+    setIsManualLocation(false);
     if (watchIdRef.current !== null) {
       navigator.geolocation.clearWatch(watchIdRef.current);
     }
@@ -417,17 +580,19 @@ export default function App() {
     let currentPos: GpsPosition | null = gps;
     let resolvedAddr: LiveAddress | null = liveAddress;
 
-    try {
-      currentPos = await getCurrentGpsPosition();
-      updateGpsPoint(currentPos);
-      const freshAddr = await reverseGeocodeLocation(currentPos.latitude, currentPos.longitude, true);
-      if (freshAddr) {
-        resolvedAddr = freshAddr;
-        setLiveAddress(freshAddr);
+    if (!manualOverrideRef.current) {
+      try {
+        currentPos = await getCurrentGpsPosition();
+        updateGpsPoint(currentPos);
+        const freshAddr = await reverseGeocodeLocation(currentPos.latitude, currentPos.longitude, true);
+        if (freshAddr) {
+          resolvedAddr = freshAddr;
+          setLiveAddress(freshAddr);
+        }
+      } catch (err) {
+        const errText = err instanceof Error ? err.message : 'Unable to obtain GPS coordinates.';
+        setGpsError(errText);
       }
-    } catch (err) {
-      const errText = err instanceof Error ? err.message : 'Unable to obtain GPS coordinates.';
-      setGpsError(errText);
     }
 
     const { text, url } = buildEmergencyMessage(currentPos, resolvedAddr);
@@ -719,6 +884,22 @@ export default function App() {
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
       <OfflineIndicator message={t.pwa.offlineNotice} />
 
       {/* Active SOS Countdown Floating Bar when user is on a tab other than Home */}
@@ -893,6 +1074,8 @@ export default function App() {
             liveAddress={liveAddress}
             resolvingAddress={resolvingAddress}
             gpsError={gpsError}
+            refreshingGps={refreshingGps}
+            isManualLocation={isManualLocation}
             isAcquiringSos={isAcquiringSos}
             sosCountdown={sosCountdown}
             sirenActive={sirenActive}
@@ -904,6 +1087,7 @@ export default function App() {
             onTriggerSosImmediately={() => void executeSosAndAutoSiren()}
             onToggleSiren={handleToggleSiren}
             onQuickShareLocation={() => void handleQuickShareLocation()}
+            onRefreshGps={() => void handleRefreshPreciseGps()}
             onStartQuickFakeCall={() => handleNavigate('safety', false, 'fake-call')}
             onOpenSafeRouteNearest={handleOpenSafeRouteNearest}
             onNavigate={handleNavigate}
@@ -921,6 +1105,8 @@ export default function App() {
             resolvingAddress={resolvingAddress}
             gpsError={gpsError}
             isTracking={isTracking}
+            isManualLocation={isManualLocation}
+            refreshingGps={refreshingGps}
             trail={trail}
             autoSearchPolice={autoSearchPolice}
             autoSafeRouteNearest={autoSafeRouteNearest}
@@ -930,6 +1116,8 @@ export default function App() {
             onStartTracking={handleStartTracking}
             onStopTracking={handleStopTracking}
             onGpsAcquired={updateGpsPoint}
+            onRefreshGps={() => void handleRefreshPreciseGps()}
+            onSetManualLocation={(lat, lng, label) => void handleSetManualLocation(lat, lng, label)}
             onShareCurrentLocation={(pos) => void handleQuickShareLocation(pos)}
           />
         )}

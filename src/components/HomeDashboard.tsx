@@ -7,6 +7,7 @@ import {
   Navigation,
   PhoneCall,
   PhoneIncoming,
+  RefreshCw,
   Route,
   Share2,
   ShieldCheck,
@@ -34,6 +35,8 @@ interface HomeDashboardProps {
   liveAddress: LiveAddress | null;
   resolvingAddress: boolean;
   gpsError: string | null;
+  refreshingGps: boolean;
+  isManualLocation: boolean;
   isAcquiringSos: boolean;
   sosCountdown: number | null;
   sirenActive: boolean;
@@ -45,6 +48,7 @@ interface HomeDashboardProps {
   onTriggerSosImmediately: () => void;
   onToggleSiren: () => void;
   onQuickShareLocation: () => void;
+  onRefreshGps: () => void;
   onStartQuickFakeCall: () => void;
   onOpenSafeRouteNearest: () => void;
   onNavigate: (tab: ActiveTab, openPolice?: boolean, focusSection?: 'ai-danger' | 'fake-call') => void;
@@ -57,6 +61,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   liveAddress,
   resolvingAddress,
   gpsError,
+  refreshingGps,
+  isManualLocation,
   isAcquiringSos,
   sosCountdown,
   sirenActive,
@@ -68,6 +74,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onTriggerSosImmediately,
   onToggleSiren,
   onQuickShareLocation,
+  onRefreshGps,
   onStartQuickFakeCall,
   onOpenSafeRouteNearest,
   onNavigate,
@@ -370,19 +377,61 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 </div>
               </div>
 
-              <div className="rounded-xl bg-slate-50 p-4 border border-slate-100">
-                <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
-                  <MapPin className="w-4 h-4 text-pink-600" />
-                  <span>{t.track.addressLabel}</span>
+              <div className="rounded-xl bg-slate-50 p-4 border border-slate-100 flex flex-col justify-between gap-2">
+                <div>
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-medium">
+                    <span className="inline-flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4 text-pink-600" />
+                      <span>{t.track.addressLabel}</span>
+                    </span>
+                    {gps && (
+                      <span
+                        className={`text-[11px] font-bold tabular-nums ${
+                          isManualLocation
+                            ? 'text-purple-700'
+                            : gps.accuracy <= 60
+                              ? 'text-emerald-700'
+                              : 'text-amber-700'
+                        }`}
+                      >
+                        {isManualLocation
+                          ? t.track.manualGpsBadge
+                          : gps.accuracy <= 60
+                            ? `${t.track.preciseGpsBadge} (±${Math.round(gps.accuracy)}m)`
+                            : `±${Math.round(gps.accuracy)}m`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-2 text-xs sm:text-sm font-bold text-slate-900 leading-snug">
+                    {liveAddress
+                      ? liveAddress.formatted
+                      : resolvingAddress
+                        ? t.track.resolvingAddress
+                        : gps
+                          ? `${gps.latitude.toFixed(4)}, ${gps.longitude.toFixed(4)}`
+                          : gpsStatusText}
+                  </div>
                 </div>
-                <div className="mt-2 text-xs sm:text-sm font-bold text-slate-900 leading-snug">
-                  {liveAddress
-                    ? liveAddress.formatted
-                    : resolvingAddress
-                      ? t.track.resolvingAddress
-                      : gps
-                        ? `${gps.latitude.toFixed(4)}, ${gps.longitude.toFixed(4)}`
-                        : gpsStatusText}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={onRefreshGps}
+                    disabled={refreshingGps}
+                    className="text-xs font-bold text-purple-700 hover:text-purple-900 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingGps ? 'animate-spin' : ''}`} />
+                    <span>{t.track.refreshGps}</span>
+                  </button>
+                  {gps && !isManualLocation && gps.accuracy > 100 && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('track')}
+                      className="text-xs font-semibold text-pink-700 hover:text-pink-900 underline underline-offset-2 cursor-pointer"
+                    >
+                      {t.track.setExactBtn}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

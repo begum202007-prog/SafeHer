@@ -1,5 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
-import L from 'leaflet';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  APILoadingStatus,
+  APIProvider,
+  AdvancedMarker,
+  Circle,
+  InfoWindow,
+  Map as GoogleMap,
+  Pin,
+  Polyline,
+  useAdvancedMarkerRef,
+  useApiLoadingStatus,
+  useMap,
+  useMapsLibrary,
+} from '@vis.gl/react-google-maps';
 import {
   Crosshair,
   ExternalLink,
@@ -10,6 +23,7 @@ import {
   Play,
   RefreshCw,
   Route,
+  Search,
   Share2,
   Shield,
   ShieldCheck,
@@ -41,6 +55,8 @@ interface LiveTrackAndPoliceProps {
   resolvingAddress: boolean;
   gpsError: string | null;
   isTracking: boolean;
+  isManualLocation: boolean;
+  refreshingGps: boolean;
   trail: [number, number][];
   autoSearchPolice: boolean;
   autoSafeRouteNearest: boolean;
@@ -50,39 +66,252 @@ interface LiveTrackAndPoliceProps {
   onStartTracking: () => void;
   onStopTracking: () => void;
   onGpsAcquired: (pos: GpsPosition) => void;
+  onRefreshGps: () => void;
+  onSetManualLocation: (lat: number, lng: number, label?: string) => void;
   onShareCurrentLocation: (pos: GpsPosition | null) => void;
 }
 
-const DEFAULT_CENTER: [number, number] = [20.5937, 78.9629];
+const DEFAULT_CENTER = { lat: 20.5937, lng: 78.9629 };
+const GOOGLE_MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
 
-function createUserMarkerIcon(active: boolean): L.DivIcon {
-  return L.divIcon({
-    className: 'womensafe-user-pin',
-    html: `<div style="width:22px;height:22px;border-radius:9999px;background:#E11D74;border:3px solid #FFFFFF;box-shadow:0 2px 10px rgba(15,23,42,0.45);${
-      active ? 'outline:6px solid rgba(225,29,116,0.28);' : ''
-    }"></div>`,
-    iconSize: [22, 22],
-    iconAnchor: [11, 11],
-  });
+interface CameraFocusRequest {
+  lat: number;
+  lng: number;
+  zoom: number;
+  nonce: number;
 }
 
-function createPoliceMarkerIcon(): L.DivIcon {
-  return L.divIcon({
-    className: 'womensafe-police-pin',
-    html: `<div style="width:28px;height:28px;border-radius:10px;background:#0F172A;border:2px solid #F472B6;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;box-shadow:0 3px 10px rgba(15,23,42,0.4);">P</div>`,
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
-  });
+interface MapViewportControllerProps {
+  gpsLat: number | null;
+  gpsLng: number | null;
+  gpsAccuracy: number | null;
+  isManualLocation: boolean;
+  cameraFocus: CameraFocusRequest | null;
+  selectedRoute: SafeRouteOption | null;
 }
 
-function createDestinationMarkerIcon(): L.DivIcon {
-  return L.divIcon({
-    className: 'womensafe-dest-pin',
-    html: `<div style="width:26px;height:26px;border-radius:9999px;background:#059669;border:3px solid #FFFFFF;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;box-shadow:0 3px 12px rgba(5,150,105,0.45);">★</div>`,
-    iconSize: [26, 26],
-    iconAnchor: [13, 13],
-  });
+const MapViewportController: React.FC<MapViewportControllerProps> = ({
+  gpsLat,
+  gpsLng,
+  gpsAccuracy,
+  isManualLocation,
+  cameraFocus,
+  selectedRoute,
+}) => {
+  const map = useMap();
+  const coreLib = useMapsLibrary('core');
+  const lastCenteredRef = useRef<{ lat: number; lng: number; accuracy: number } | null>(null);
+  const lastFocusNonceRef = useRef<number>(0);
+
+  // Center on GPS acquisition, significant movement, or background GPS refinement
+  useEffect(() => {
+    if (!map || gpsLat === null || gpsLng === null || gpsAccuracy === null) return;
+    const prev = lastCenteredRef.current;
+    const movedFar =
+      !prev ||
+      Math.abs(prev.lat - gpsLat) > 0.0006 ||
+      Math.abs(prev.lng - gpsLng) > 0.0006;
+    const sharpened = Boolean(prev && prev.accuracy > 80 && gpsAccuracy <= 65);
+    if (!prev || movedFar || sharpened || isManualLocation) {
+      lastCenteredRef.current = { lat: gpsLat, lng: gpsLng, accuracy: gpsAccuracy };
+      map.panTo({ lat: gpsLat, lng: gpsLng });
+      map.setZoom(gpsAccuracy <= 80 || isManualLocation ? 16 : 14);
+    }
+  }, [map, gpsLat, gpsLng, gpsAccuracy, isManualLocation]);
+
+  // Explicit camera pan/zoom triggers (Center on Me, Station focus, Manual place selection)
+  useEffect(() => {
+    if (!map || !cameraFocus || cameraFocus.nonce === lastFocusNonceRef.current) return;
+    lastFocusNonceRef.current = cameraFocus.nonce;
+    map.panTo({ lat: cameraFocus.lat, lng: cameraFocus.lng });
+    map.setZoom(cameraFocus.zoom);
+  }, [map, cameraFocus]);
+
+  // Fit map bounds around selected Safe Route
+  const selectedRouteKey = selectedRoute
+    ? `${selectedRoute.id}:${selectedRoute.coordinates.length}`
+    : '';
+
+  useEffect(() => {
+    if (!map || !coreLib || !selectedRoute || selectedRoute.coordinates.length === 0) return;
+    const bounds = new coreLib.LatLngBounds();
+    for (const [lat, lng] of selectedRoute.coordinates) {
+      bounds.extend({ lat, lng });
+    }
+    if (gpsLat !== null && gpsLng !== null) {
+      bounds.extend({ lat: gpsLat, lng: gpsLng });
+    }
+    bounds.extend({ lat: selectedRoute.destinationLat, lng: selectedRoute.destinationLng });
+    map.fitBounds(bounds, 48);
+  }, [map, coreLib, selectedRouteKey]);
+
+  return null;
+};
+
+const MapApiStatusWatcher: React.FC = () => {
+  const status = useApiLoadingStatus();
+
+  useEffect(() => {
+    if (status === APILoadingStatus.AUTH_FAILURE) {
+      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+    }
+  }, [status]);
+
+  if (status === APILoadingStatus.FAILED || status === APILoadingStatus.AUTH_FAILURE) {
+    return (
+      <div className="bg-amber-50 border-t border-amber-200 px-4 py-2 text-xs text-amber-950 font-medium">
+        Interactive Google Map tiles could not be loaded right now. Use the live address, coordinates, and direct Google Maps links above.
+      </div>
+    );
+  }
+  return null;
+};
+
+interface UserLocationMarkerProps {
+  gps: GpsPosition;
+  liveAddress: LiveAddress | null;
+  isTracking: boolean;
+  isOpen: boolean;
+  onSelect: () => void;
+  onClose: () => void;
+  onDragEnd: (lat: number, lng: number) => void;
 }
+
+const UserLocationMarker: React.FC<UserLocationMarkerProps> = ({
+  gps,
+  liveAddress,
+  isTracking,
+  isOpen,
+  onSelect,
+  onClose,
+  onDragEnd,
+}) => {
+  const [markerRef, marker] = useAdvancedMarkerRef();
+  const position = useMemo(
+    () => ({ lat: gps.latitude, lng: gps.longitude }),
+    [gps.latitude, gps.longitude],
+  );
+
+  return (
+    <>
+      <AdvancedMarker
+        ref={markerRef}
+        position={position}
+        draggable={true}
+        clickable={true}
+        title={liveAddress?.formatted || `${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)}`}
+        zIndex={30}
+        onClick={onSelect}
+        onDragEnd={(e: { latLng?: { lat: () => number; lng: () => number } | null }) => {
+          const lat = e.latLng?.lat();
+          const lng = e.latLng?.lng();
+          if (typeof lat === 'number' && typeof lng === 'number') {
+            onDragEnd(lat, lng);
+          }
+        }}
+      >
+        <div
+          className={`w-6 h-6 rounded-full bg-pink-600 border-[3px] border-white shadow-lg cursor-grab active:cursor-grabbing ${
+            isTracking ? 'ring-4 ring-pink-500/35' : ''
+          }`}
+        />
+      </AdvancedMarker>
+      {isOpen && marker && (
+        <InfoWindow anchor={marker} maxWidth={260} onCloseClick={onClose}>
+          <div className="text-slate-900 space-y-1 p-0.5">
+            <div className="text-xs font-extrabold text-pink-700">Your Live Location</div>
+            <div className="text-xs font-semibold leading-snug">
+              {liveAddress?.formatted || `${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)}`}
+            </div>
+            <div className="text-[11px] text-slate-600 font-mono tabular-nums" dir="ltr">
+              {gps.latitude.toFixed(5)}, {gps.longitude.toFixed(5)} (±{Math.round(gps.accuracy)} m)
+            </div>
+          </div>
+        </InfoWindow>
+      )}
+    </>
+  );
+};
+
+interface PoliceStationMarkerProps {
+  station: PoliceStation;
+  isSelected: boolean;
+  onSelect: () => void;
+  onClose: () => void;
+}
+
+const PoliceStationMarker: React.FC<PoliceStationMarkerProps> = ({
+  station,
+  isSelected,
+  onSelect,
+  onClose,
+}) => {
+  const [markerRef, marker] = useAdvancedMarkerRef();
+  const position = useMemo(
+    () => ({ lat: station.latitude, lng: station.longitude }),
+    [station.latitude, station.longitude],
+  );
+
+  return (
+    <>
+      <AdvancedMarker
+        ref={markerRef}
+        position={position}
+        clickable={true}
+        title={station.name}
+        zIndex={isSelected ? 25 : 15}
+        onClick={onSelect}
+      >
+        <div
+          className={`w-7 h-7 rounded-[10px] border-2 text-white flex items-center justify-center font-bold text-xs shadow-md cursor-pointer transition-transform ${
+            isSelected
+              ? 'bg-pink-600 border-white scale-110'
+              : 'bg-slate-900 border-pink-400 hover:scale-105'
+          }`}
+        >
+          P
+        </div>
+      </AdvancedMarker>
+      {isSelected && marker && (
+        <InfoWindow anchor={marker} maxWidth={260} onCloseClick={onClose}>
+          <div className="min-w-[190px] text-slate-900 space-y-1.5 p-0.5">
+            <div className="font-bold text-xs sm:text-sm leading-snug">{station.name}</div>
+            {station.address && (
+              <div className="text-[11px] text-slate-600 leading-snug">{station.address}</div>
+            )}
+            <div className="text-xs font-semibold text-slate-700 tabular-nums">
+              {formatDistance(station.distanceMeters)}
+            </div>
+            {station.phones.length > 0 && (
+              <div className="flex flex-wrap gap-2 text-xs">
+                {station.phones.map((p) => (
+                  <a
+                    key={p}
+                    href={buildTelUri(p)}
+                    className="font-bold text-purple-700 hover:underline tabular-nums"
+                  >
+                    {p}
+                  </a>
+                ))}
+              </div>
+            )}
+            <div>
+              <a
+                href={station.directionsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-bold text-pink-600 hover:underline inline-flex items-center gap-1"
+              >
+                <span>Directions</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          </div>
+        </InfoWindow>
+      )}
+    </>
+  );
+};
 
 export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
   t,
@@ -94,6 +323,8 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
   resolvingAddress,
   gpsError,
   isTracking,
+  isManualLocation,
+  refreshingGps,
   trail,
   autoSearchPolice,
   autoSafeRouteNearest,
@@ -103,25 +334,33 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
   onStartTracking,
   onStopTracking,
   onGpsAcquired,
+  onRefreshGps,
+  onSetManualLocation,
   onShareCurrentLocation,
 }) => {
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapInstanceRef = useRef<L.Map | null>(null);
-  const userMarkerRef = useRef<L.Marker | null>(null);
-  const accuracyCircleRef = useRef<L.Circle | null>(null);
-  const trailLineRef = useRef<L.Polyline | null>(null);
-  const policeLayerRef = useRef<L.LayerGroup | null>(null);
-  const routeLayerRef = useRef<L.LayerGroup | null>(null);
-  const policeMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const addressAbortRef = useRef<AbortController | null>(null);
   const policeInFlightRef = useRef<Promise<PoliceStation[]> | null>(null);
   const safeRouteSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const [cameraFocus, setCameraFocus] = useState<CameraFocusRequest | null>(null);
+  const [userInfoOpen, setUserInfoOpen] = useState(false);
+  const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
+
+  const triggerCameraFocus = (lat: number, lng: number, zoom: number) => {
+    setCameraFocus({ lat, lng, zoom, nonce: Date.now() + Math.random() });
+  };
 
   const [radiusMeters, setRadiusMeters] = useState<number>(10000);
   const [stations, setStations] = useState<PoliceStation[]>([]);
   const [searchingPolice, setSearchingPolice] = useState(false);
   const [policeError, setPoliceError] = useState<string | null>(null);
   const [hasSearchedPolice, setHasSearchedPolice] = useState(false);
+
+  // Manual Exact Place Calibration State
+  const [manualQuery, setManualQuery] = useState('');
+  const [manualMatches, setManualMatches] = useState<GeocodedPlace[]>([]);
+  const [searchingManual, setSearchingManual] = useState(false);
+  const [manualSearchError, setManualSearchError] = useState<string | null>(null);
 
   // Safe Route State
   const [destQuery, setDestQuery] = useState('');
@@ -131,171 +370,17 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
   const [searchingRoute, setSearchingRoute] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
 
-  // Initialize Leaflet map once
+  // Abort pending station address lookups cleanly on unmount
   useEffect(() => {
-    if (!mapContainerRef.current || mapInstanceRef.current) return;
-
-    const initialCenter: [number, number] = gps
-      ? [gps.latitude, gps.longitude]
-      : DEFAULT_CENTER;
-    const initialZoom = gps ? 15 : 5;
-
-    const map = L.map(mapContainerRef.current, {
-      center: initialCenter,
-      zoom: initialZoom,
-      zoomControl: true,
-    });
-
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 19,
-    }).addTo(map);
-
-    const routeGroup = L.layerGroup().addTo(map);
-    const policeGroup = L.layerGroup().addTo(map);
-    routeLayerRef.current = routeGroup;
-    policeLayerRef.current = policeGroup;
-    mapInstanceRef.current = map;
-
     return () => {
       addressAbortRef.current?.abort();
-      map.remove();
-      mapInstanceRef.current = null;
-      userMarkerRef.current = null;
-      accuracyCircleRef.current = null;
-      trailLineRef.current = null;
-      policeLayerRef.current = null;
-      routeLayerRef.current = null;
-      policeMarkersRef.current.clear();
     };
   }, []);
 
-  // Sync user marker, popup street address, accuracy circle, and breadcrumb trail
-  useEffect(() => {
-    const map = mapInstanceRef.current;
-    if (!map || !gps) return;
-
-    const latLng: [number, number] = [gps.latitude, gps.longitude];
-    const popupText = liveAddress
-      ? `<strong>${liveAddress.formatted.replace(/</g, '&lt;')}</strong><br/>${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)}`
-      : `${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)}`;
-
-    if (!userMarkerRef.current) {
-      userMarkerRef.current = L.marker(latLng, { icon: createUserMarkerIcon(isTracking) })
-        .addTo(map)
-        .bindPopup(popupText);
-      map.setView(latLng, 15);
-    } else {
-      userMarkerRef.current.setLatLng(latLng);
-      userMarkerRef.current.setIcon(createUserMarkerIcon(isTracking));
-      userMarkerRef.current.setPopupContent(popupText);
-    }
-
-    if (!accuracyCircleRef.current) {
-      accuracyCircleRef.current = L.circle(latLng, {
-        radius: gps.accuracy,
-        color: '#6D28D9',
-        fillColor: '#A855F7',
-        fillOpacity: 0.14,
-        weight: 1.5,
-      }).addTo(map);
-    } else {
-      accuracyCircleRef.current.setLatLng(latLng);
-      accuracyCircleRef.current.setRadius(gps.accuracy);
-    }
-
-    if (trail.length > 1) {
-      if (!trailLineRef.current) {
-        trailLineRef.current = L.polyline(trail, {
-          color: '#E11D74',
-          weight: 4,
-          opacity: 0.85,
-        }).addTo(map);
-      } else {
-        trailLineRef.current.setLatLngs(trail);
-      }
-    }
-  }, [gps, liveAddress, isTracking, trail]);
-
-  // Sync ALL police station markers onto Leaflet map
-  useEffect(() => {
-    const group = policeLayerRef.current;
-    if (!group) return;
-    group.clearLayers();
-    policeMarkersRef.current.clear();
-
-    for (const station of stations) {
-      const marker = L.marker([station.latitude, station.longitude], {
-        icon: createPoliceMarkerIcon(),
-      });
-      const phonesHtml =
-        station.phones.length > 0
-          ? `<div style="font-size:12px;color:#0F172A;margin-bottom:4px;">${station.phones
-              .map((p) => `<a href="${buildTelUri(p)}" style="color:#6D28D9;font-weight:700;">${p.replace(/</g, '&lt;')}</a>`)
-              .join(' · ')}</div>`
-          : '';
-      const addrHtml = station.address
-        ? `<div style="font-size:11px;color:#334155;margin-bottom:4px;">${station.address.replace(/</g, '&lt;')}</div>`
-        : '';
-
-      marker.bindPopup(
-        `<div style="min-width:190px">
-          <div style="font-weight:700;color:#0F172A;margin-bottom:4px;">${station.name.replace(/</g, '&lt;')}</div>
-          ${addrHtml}
-          <div style="font-size:12px;color:#475569;margin-bottom:4px;">${formatDistance(station.distanceMeters)}</div>
-          ${phonesHtml}
-          <a href="${station.directionsUrl}" target="_blank" rel="noopener noreferrer" style="font-size:12px;font-weight:600;color:#E11D74;">Directions &rarr;</a>
-        </div>`,
-      );
-      marker.addTo(group);
-      policeMarkersRef.current.set(station.id, marker);
-    }
-  }, [stations]);
-
-  // Render Safe Route Polylines on Leaflet map
-  useEffect(() => {
-    const group = routeLayerRef.current;
-    const map = mapInstanceRef.current;
-    if (!group || !map) return;
-
-    group.clearLayers();
-    if (routeOptions.length === 0) return;
-
-    // Draw alternates first so active selected route renders cleanly on top
-    const ordered = [...routeOptions].sort((a, b) => {
-      if (a.id === selectedRouteId) return 1;
-      if (b.id === selectedRouteId) return -1;
-      return 0;
-    });
-
-    let focusBounds: L.LatLngBounds | null = null;
-    for (const opt of ordered) {
-      const isSelected = opt.id === selectedRouteId;
-      const line = L.polyline(opt.coordinates, {
-        color: opt.isSafest ? '#059669' : '#64748B',
-        weight: isSelected ? 6 : 4,
-        opacity: isSelected ? 0.92 : 0.45,
-        dashArray: opt.isSafest ? undefined : '8 6',
-      }).addTo(group);
-
-      if (isSelected) {
-        focusBounds = line.getBounds();
-      }
-    }
-
-    const first = routeOptions[0];
-    L.marker([first.destinationLat, first.destinationLng], {
-      icon: createDestinationMarkerIcon(),
-    })
-      .bindPopup(`<strong>${first.destinationName.replace(/</g, '&lt;')}</strong>`)
-      .addTo(group);
-
-    if (focusBounds && focusBounds.isValid()) {
-      map.fitBounds(focusBounds.pad(0.18));
-    }
-  }, [routeOptions, selectedRouteId]);
-
-  const handleFindPolice = async (overrideRadius?: number): Promise<PoliceStation[]> => {
+  const handleFindPolice = async (
+    overrideRadius?: number,
+    explicitPos?: GpsPosition,
+  ): Promise<PoliceStation[]> => {
     addressAbortRef.current?.abort();
     const controller = new AbortController();
     addressAbortRef.current = controller;
@@ -306,7 +391,7 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
 
     const run = async (): Promise<PoliceStation[]> => {
       try {
-        let current = gps;
+        let current = explicitPos ?? gps;
         if (!current) {
           current = await getCurrentGpsPosition();
           onGpsAcquired(current);
@@ -316,12 +401,11 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
         if (controller.signal.aborted) return [];
         setStations(results);
         onStationsUpdated(results);
-        if (mapInstanceRef.current) {
-          mapInstanceRef.current.setView(
-            [current.latitude, current.longitude],
-            radius >= 15000 ? 11 : radius >= 8000 ? 12 : 14,
-          );
-        }
+        triggerCameraFocus(
+          current.latitude,
+          current.longitude,
+          radius >= 15000 ? 12 : radius >= 8000 ? 13 : 14,
+        );
         void resolveMissingStationAddresses(
           results,
           (stationId, resolvedAddr) => {
@@ -495,22 +579,82 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
     }
   }, [autoSafeRouteNearest]);
 
+  const handleSearchManualLocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = manualQuery.trim();
+    if (!trimmed) return;
+    setSearchingManual(true);
+    setManualSearchError(null);
+    setManualMatches([]);
+    try {
+      const places = await geocodeDestination(trimmed, gps?.latitude, gps?.longitude);
+      if (places.length === 0) {
+        setManualSearchError(t.exactSearchNotFound);
+      } else if (places.length === 1) {
+        applyManualPlace(places[0]);
+      } else {
+        setManualMatches(places);
+      }
+    } catch {
+      setManualSearchError(t.exactSearchNotFound);
+    } finally {
+      setSearchingManual(false);
+    }
+  };
+
+  const applyManualPlace = (place: GeocodedPlace) => {
+    setManualMatches([]);
+    setManualSearchError(null);
+    setManualQuery(place.name);
+    onSetManualLocation(place.latitude, place.longitude, place.name);
+    triggerCameraFocus(place.latitude, place.longitude, 16);
+    void handleFindPolice(radiusMeters, {
+      latitude: place.latitude,
+      longitude: place.longitude,
+      accuracy: 10,
+      speed: null,
+      heading: null,
+      timestamp: Date.now(),
+    });
+  };
+
   const handleCenterMap = async () => {
     try {
       const current = gps ?? (await getCurrentGpsPosition());
       if (!gps) onGpsAcquired(current);
-      mapInstanceRef.current?.setView([current.latitude, current.longitude], 16);
+      triggerCameraFocus(current.latitude, current.longitude, 16);
+      setSelectedStationId(null);
+      setUserInfoOpen(true);
     } catch {
       // Handled by parent gpsError if denied
     }
   };
 
   const focusStationOnMap = (station: PoliceStation) => {
-    const map = mapInstanceRef.current;
-    if (!map) return;
-    map.setView([station.latitude, station.longitude], 16);
-    policeMarkersRef.current.get(station.id)?.openPopup();
+    setUserInfoOpen(false);
+    setSelectedStationId(station.id);
+    triggerCameraFocus(station.latitude, station.longitude, 16);
   };
+
+  const trailPath = useMemo(
+    () => trail.map(([lat, lng]) => ({ lat, lng })),
+    [trail],
+  );
+
+  const selectedRoute = useMemo(
+    () => routeOptions.find((r) => r.id === selectedRouteId) ?? routeOptions[0] ?? null,
+    [routeOptions, selectedRouteId],
+  );
+
+  const orderedRoutes = useMemo(
+    () =>
+      [...routeOptions].sort((a, b) => {
+        if (a.id === selectedRouteId) return 1;
+        if (b.id === selectedRouteId) return -1;
+        return 0;
+      }),
+    [routeOptions, selectedRouteId],
+  );
 
   return (
     <div className="space-y-8">
@@ -544,6 +688,16 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
 
           <button
             type="button"
+            onClick={onRefreshGps}
+            disabled={refreshingGps}
+            className="min-h-[44px] px-4 py-2.5 rounded-xl border border-purple-200 bg-purple-50 text-purple-900 text-sm font-bold hover:bg-purple-100 disabled:opacity-60 transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+          >
+            <RefreshCw className={`w-4 h-4 text-purple-700 ${refreshingGps ? 'animate-spin' : ''}`} />
+            <span>{isManualLocation ? t.useDeviceGpsBtn : t.refreshGps}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => void handleCenterMap()}
             className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-800 text-sm font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
           >
@@ -565,11 +719,29 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
       {/* Live Address & Coordinates Card */}
       <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-2.5 text-sm font-bold text-slate-900">
+          <div className="flex flex-wrap items-center gap-2.5 text-sm font-bold text-slate-900">
             {isTracking && (
               <span className="w-2.5 h-2.5 rounded-full bg-pink-600 animate-pulse" aria-hidden="true" />
             )}
             <span>{isTracking ? t.trackingActive : t.trackingPaused}</span>
+            {gps && (
+              <span
+                className={`text-xs font-extrabold tabular-nums ${
+                  isManualLocation
+                    ? 'text-purple-700'
+                    : gps.accuracy <= 60
+                      ? 'text-emerald-700'
+                      : 'text-amber-700'
+                }`}
+              >
+                ·{' '}
+                {isManualLocation
+                  ? t.manualGpsBadge
+                  : gps.accuracy <= 60
+                    ? `${t.preciseGpsBadge} (±${Math.round(gps.accuracy)} m)`
+                    : `${t.approxGpsBadge} (±${Math.round(gps.accuracy)} m)`}
+              </span>
+            )}
           </div>
 
           {gps && (
@@ -602,6 +774,12 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
               </div>
             </div>
 
+            {!isManualLocation && gps.accuracy > 100 && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs sm:text-sm text-amber-950 leading-relaxed">
+                {t.approxGpsNotice}
+              </div>
+            )}
+
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
                 <div className="text-xs text-slate-500">{t.latLabel}</div>
@@ -632,11 +810,200 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
         ) : (
           <p className="text-sm text-slate-600">{gpsError || t.waitingGps}</p>
         )}
+
+        {/* Set Exact Location Calibration Bar */}
+        <div className="pt-3 border-t border-slate-100 space-y-2.5">
+          <div className="text-xs font-bold text-slate-700">{t.manualLocationTitle}</div>
+          <form onSubmit={(e) => void handleSearchManualLocation(e)} className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              value={manualQuery}
+              onChange={(e) => setManualQuery(e.target.value)}
+              placeholder={t.manualLocationPlaceholder}
+              className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
+            />
+            <button
+              type="submit"
+              disabled={searchingManual || !manualQuery.trim()}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              {searchingManual ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Search className="w-4 h-4" />
+              )}
+              <span>{t.setExactBtn}</span>
+            </button>
+          </form>
+
+          {manualMatches.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {manualMatches.map((place, idx) => (
+                <button
+                  key={`${place.latitude}_${place.longitude}_${idx}`}
+                  type="button"
+                  onClick={() => applyManualPlace(place)}
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 border border-purple-200 text-xs font-semibold text-purple-950 cursor-pointer text-left"
+                >
+                  {place.name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {manualSearchError && (
+            <div className="space-y-2">
+              <p className="text-xs text-amber-800 font-medium">{manualSearchError}</p>
+              {gps && manualQuery.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const custom = manualQuery.trim();
+                    setManualSearchError(null);
+                    onSetManualLocation(gps.latitude, gps.longitude, custom);
+                  }}
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  <span>
+                    {t.labelCurrentSpotBtn}: &ldquo;{manualQuery.trim()}&rdquo;
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
+          <p className="text-xs text-slate-500">{t.dragPinHint}</p>
+        </div>
       </div>
 
-      {/* Interactive Leaflet Map */}
+      {/* Interactive Google Map */}
       <div className="rounded-3xl overflow-hidden border border-slate-200 bg-slate-100 shadow-sm">
-        <div ref={mapContainerRef} className="w-full h-[360px] sm:h-[440px]" />
+        {GOOGLE_MAPS_API_KEY ? (
+          <APIProvider
+            apiKey={GOOGLE_MAPS_API_KEY}
+            language="en"
+            region="IN"
+            libraries={['marker', 'routes', 'places']}
+          >
+            <div className="w-full h-[360px] sm:h-[440px]">
+              <GoogleMap
+                mapId="DEMO_MAP_ID"
+                internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+                defaultCenter={
+                  gps ? { lat: gps.latitude, lng: gps.longitude } : DEFAULT_CENTER
+                }
+                defaultZoom={gps ? 16 : 5}
+                gestureHandling="greedy"
+                streetViewControl={false}
+                mapTypeControl={true}
+                fullscreenControl={true}
+                style={{ width: '100%', height: '100%' }}
+              >
+                <MapViewportController
+                  gpsLat={gps?.latitude ?? null}
+                  gpsLng={gps?.longitude ?? null}
+                  gpsAccuracy={gps?.accuracy ?? null}
+                  isManualLocation={isManualLocation}
+                  cameraFocus={cameraFocus}
+                  selectedRoute={selectedRoute}
+                />
+
+                {gps && (
+                  <>
+                    <Circle
+                      center={{ lat: gps.latitude, lng: gps.longitude }}
+                      radius={gps.accuracy}
+                      strokeColor="#6D28D9"
+                      strokeOpacity={0.65}
+                      strokeWeight={1.5}
+                      fillColor="#A855F7"
+                      fillOpacity={0.14}
+                      clickable={false}
+                    />
+                    <UserLocationMarker
+                      gps={gps}
+                      liveAddress={liveAddress}
+                      isTracking={isTracking}
+                      isOpen={userInfoOpen}
+                      onSelect={() => {
+                        setSelectedStationId(null);
+                        setUserInfoOpen(true);
+                      }}
+                      onClose={() => setUserInfoOpen(false)}
+                      onDragEnd={(lat, lng) => onSetManualLocation(lat, lng)}
+                    />
+                  </>
+                )}
+
+                {trailPath.length > 1 && (
+                  <Polyline
+                    path={trailPath}
+                    strokeColor="#E11D74"
+                    strokeOpacity={0.85}
+                    strokeWeight={4}
+                  />
+                )}
+
+                {stations.map((station) => (
+                  <PoliceStationMarker
+                    key={station.id}
+                    station={station}
+                    isSelected={selectedStationId === station.id}
+                    onSelect={() => {
+                      setUserInfoOpen(false);
+                      setSelectedStationId(station.id);
+                    }}
+                    onClose={() => setSelectedStationId(null)}
+                  />
+                ))}
+
+                {orderedRoutes.map((opt) => {
+                  const isSelected = opt.id === selectedRouteId;
+                  return (
+                    <Polyline
+                      key={opt.id}
+                      path={opt.coordinates.map(([lat, lng]) => ({ lat, lng }))}
+                      strokeColor={opt.isSafest ? '#059669' : '#64748B'}
+                      strokeWeight={isSelected ? 6 : 4}
+                      strokeOpacity={isSelected ? 0.92 : 0.45}
+                      zIndex={isSelected ? 20 : 10}
+                      onClick={() => setSelectedRouteId(opt.id)}
+                    />
+                  );
+                })}
+
+                {routeOptions.length > 0 && (
+                  <AdvancedMarker
+                    position={{
+                      lat: routeOptions[0].destinationLat,
+                      lng: routeOptions[0].destinationLng,
+                    }}
+                    title={routeOptions[0].destinationName}
+                    zIndex={28}
+                  >
+                    <Pin
+                      background="#059669"
+                      borderColor="#065F46"
+                      glyphColor="#FFFFFF"
+                    />
+                  </AdvancedMarker>
+                )}
+              </GoogleMap>
+            </div>
+            <MapApiStatusWatcher />
+          </APIProvider>
+        ) : (
+          <div className="w-full h-[320px] flex flex-col items-center justify-center p-6 text-center bg-slate-100 text-slate-700 space-y-2">
+            <MapPin className="w-8 h-8 text-pink-600" />
+            <p className="text-sm font-bold text-slate-900">
+              Google Maps API key not detected in browser build.
+            </p>
+            <p className="text-xs text-slate-600 max-w-md">
+              Set <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code> in Secrets and restart the server to render the interactive Google Map.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Safe Route Suggestion Panel */}
@@ -809,7 +1176,12 @@ export const LiveTrackAndPolice: React.FC<LiveTrackAndPoliceProps> = ({
           </div>
         )}
 
-        <p className="text-xs text-slate-500">{safeRouteT.disclaimer}</p>
+        <div className="space-y-1 text-xs text-slate-500">
+          <p>{safeRouteT.disclaimer}</p>
+          <p>
+            Walking routes are in beta and might sometimes lack clear sidewalks or pedestrian paths. Always stay alert and verify your surroundings.
+          </p>
+        </div>
       </section>
 
       {/* Direct Police Control Room Connect Card */}

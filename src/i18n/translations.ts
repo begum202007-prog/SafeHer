@@ -99,6 +99,18 @@ export interface TranslationBundle {
     directionsBtn: string;
     callStation: string;
     phoneUnavailable: string;
+    refreshGps: string;
+    preciseGpsBadge: string;
+    approxGpsBadge: string;
+    manualGpsBadge: string;
+    approxGpsNotice: string;
+    manualLocationTitle: string;
+    manualLocationPlaceholder: string;
+    setExactBtn: string;
+    useDeviceGpsBtn: string;
+    dragPinHint: string;
+    exactSearchNotFound: string;
+    labelCurrentSpotBtn: string;
   };
   contacts: {
     title: string;
@@ -397,6 +409,18 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       directionsBtn: 'Google Maps Directions',
       callStation: 'Call Station',
       phoneUnavailable: 'Direct landline not listed in OpenStreetMap — call Police 100 or 112 below',
+      refreshGps: 'Refresh Precise GPS',
+      preciseGpsBadge: 'Precise GPS',
+      approxGpsBadge: 'Approximate Network Location',
+      manualGpsBadge: 'Exact Pin Set',
+      approxGpsNotice: 'Your browser is using coarse Wi-Fi/cell-tower location, which can show a neighboring area instead of your building. Move near a window and tap Refresh Precise GPS, or drag the pink pin / search your exact area below.',
+      manualLocationTitle: 'Set Exact Location (if network GPS shows wrong area)',
+      manualLocationPlaceholder: 'Search your college, road, or landmark (e.g., Janwada Road Bidar)...',
+      setExactBtn: 'Lock Spot',
+      useDeviceGpsBtn: 'Use Device GPS',
+      dragPinHint: 'Tip: You can also drag the pink marker on the map to your exact building.',
+      exactSearchNotFound: 'No matching place found. Try typing your road, colony, or nearby landmark with city name, or drag the pink marker directly on the map.',
+      labelCurrentSpotBtn: 'Save my current GPS spot as this place',
     },
     contacts: {
       title: 'Emergency Contacts',
@@ -773,6 +797,18 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       directionsBtn: 'Google Maps दिशा',
       callStation: 'स्टेशन पर कॉल',
       phoneUnavailable: 'स्टेशन का सीधा नंबर दर्ज नहीं — नीचे 100 या 112 पर कॉल करें',
+      refreshGps: 'सटीक GPS रीफ़्रेश करें',
+      preciseGpsBadge: 'सटीक GPS',
+      approxGpsBadge: 'अनुमानित नेटवर्क लोकेशन',
+      manualGpsBadge: 'सटीक पिन सेट है',
+      approxGpsNotice: 'आपका ब्राउज़र अभी Wi-Fi/मोबाइल टावर से अनुमानित लोकेशन दिखा रहा है, जिससे पास का दूसरा क्षेत्र दिख सकता है। खिड़की के पास जाकर "सटीक GPS रीफ़्रेश करें" दबाएं या नीचे अपना सटीक स्थान सेट करें।',
+      manualLocationTitle: 'सटीक स्थान सेट करें (यदि नेटवर्क गलत क्षेत्र दिखाए)',
+      manualLocationPlaceholder: 'अपना कॉलेज, सड़क या क्षेत्र खोजें (जैसे: Janwada Road Bidar)...',
+      setExactBtn: 'स्थान सेट करें',
+      useDeviceGpsBtn: 'डिवाइस GPS उपयोग करें',
+      dragPinHint: 'सुझाव: आप मैप पर गुलाबी पिन को खींचकर भी अपनी सही इमारत पर रख सकती हैं।',
+      exactSearchNotFound: 'कोई स्थान नहीं मिला। कृपया अपनी सड़क या नज़दीकी क्षेत्र का नाम शहर के साथ लिखें या मैप पर गुलाबी पिन खींचें।',
+      labelCurrentSpotBtn: 'मेरी वर्तमान GPS लोकेशन को इस नाम से सहेजें',
     },
     contacts: {
       title: 'आपातकालीन संपर्क',
@@ -1149,6 +1185,18 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       directionsBtn: 'Google Maps ಮಾರ್ಗ',
       callStation: 'ಠಾಣೆಗೆ ಕರೆ',
       phoneUnavailable: 'ನೇರ ಸಂಖ್ಯೆ ಲಭ್ಯವಿಲ್ಲ — ಕೆಳಗೆ 100 ಅಥವಾ 112 ಬಳಸಿ',
+      refreshGps: 'ನಿಖರ GPS ರಿಫ್ರೆಶ್ ಮಾಡಿ',
+      preciseGpsBadge: 'ನಿಖರ GPS',
+      approxGpsBadge: 'ಅಂದಾಜು ನೆಟ್‌ವರ್ಕ್ ಸ್ಥಳ',
+      manualGpsBadge: 'ನಿಖರ ಪಿನ್ ಹೊಂದಿಸಲಾಗಿದೆ',
+      approxGpsNotice: 'ನಿಮ್ಮ ಬ್ರೌಸರ್ ಪ್ರಸ್ತುತ ಅಂದಾಜು Wi-Fi/ಟವರ್ ಸ್ಥಳವನ್ನು ಬಳಸುತ್ತಿದೆ, ಆದ್ದರಿಂದ ಹತ್ತಿರದ ಬೇರೆ ಪ್ರದೇಶ ಕಾಣಿಸಬಹುದು. ಕಿಟಕಿಯ ಬಳಿ ನಿಂತು GPS ರಿಫ್ರೆಶ್ ಮಾಡಿ ಅಥವಾ ಕೆಳಗೆ ನಿಮ್ಮ ನಿಖರ ಸ್ಥಳವನ್ನು ಆಯ್ಕೆಮಾಡಿ.',
+      manualLocationTitle: 'ನಿಖರ ಸ್ಥಳ ಹೊಂದಿಸಿ (ನೆಟ್‌ವರ್ಕ್ ಸ್ಥಳ ತಪ್ಪಾಗಿದ್ದರೆ)',
+      manualLocationPlaceholder: 'ನಿಮ್ಮ ಕಾಲೇಜು, ರಸ್ತೆ ಅಥವಾ ಪ್ರದೇಶ ಹುಡುಕಿ (ಉದಾ: Janwada Road Bidar)...',
+      setExactBtn: 'ಸ್ಥಳ ಹೊಂದಿಸಿ',
+      useDeviceGpsBtn: 'ಡಿವೈಸ್ GPS ಬಳಸಿ',
+      dragPinHint: 'ಸಲಹೆ: ನೀವು ಮ್ಯಾಪ್‌ನಲ್ಲಿರುವ ಗುಲಾಬಿ ಪಿನ್ ಅನ್ನು ಎಳೆದು ನಿಮ್ಮ ಕಟ್ಟಡದ ಮೇಲೆ ಇರಿಸಬಹುದು.',
+      exactSearchNotFound: 'ಸ್ಥಳ ಕಂಡುಬಂದಿಲ್ಲ. ರಸ್ತೆ ಅಥವಾ ಪ್ರದೇಶದ ಹೆಸರನ್ನು ನಗರದ ಹೆಸರಿನೊಂದಿಗೆ ನಮೂದಿಸಿ ಅಥವಾ ಮ್ಯಾಪ್‌ನಲ್ಲಿ ಪಿನ್ ಎಳೆಯಿರಿ.',
+      labelCurrentSpotBtn: 'ನನ್ನ ಪ್ರಸ್ತುತ GPS ಸ್ಥಳವನ್ನು ಈ ಹೆಸರಿನಲ್ಲಿ ಉಳಿಸಿ',
     },
     contacts: {
       title: 'ತುರ್ತು ಸಂಪರ್ಕಗಳು',
@@ -1525,6 +1573,18 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       directionsBtn: 'Google Maps راستہ',
       callStation: 'اسٹیشن پر کال',
       phoneUnavailable: 'اسٹیشن کا نمبر درج نہیں — نیچے 100 یا 112 پر کال کریں',
+      refreshGps: 'درست GPS ریفریش کریں',
+      preciseGpsBadge: 'درست GPS',
+      approxGpsBadge: 'تخمینی نیٹ ورک لوکیشن',
+      manualGpsBadge: 'درست پن مقرر ہے',
+      approxGpsNotice: 'آپ کا براؤزر اس وقت Wi-Fi/ٹاور کی تخمینی لوکیشن استعمال کر رہا ہے جس سے قریب کا دوسرا علاقہ دکھائی دے سکتا ہے۔ کھڑکی کے قریب جا کر GPS ریفریش کریں یا نیچے اپنا درست مقام منتخب کریں۔',
+      manualLocationTitle: 'درست مقام مقرر کریں (اگر نیٹ ورک غلط علاقہ دکھائے)',
+      manualLocationPlaceholder: 'اپنا کالج، سڑک یا علاقہ تلاش کریں (مثلاً: Janwada Road Bidar)...',
+      setExactBtn: 'مقام مقرر کریں',
+      useDeviceGpsBtn: 'ڈیوائس GPS استعمال کریں',
+      dragPinHint: 'مشورہ: آپ میپ پر گلابی پن کو کھینچ کر بھی اپنی درست عمارت پر رکھ سکتی ہیں۔',
+      exactSearchNotFound: 'کوئی مقام نہیں ملا۔ براہِ کرم سڑک یا علاقے کا نام شہر کے ساتھ لکھیں یا میپ پر پن کھینچیں۔',
+      labelCurrentSpotBtn: 'میری موجودہ GPS لوکیشن کو اس نام سے محفوظ کریں',
     },
     contacts: {
       title: 'ہنگامی رابطے',

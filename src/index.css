@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "leaflet/dist/leaflet.css";
 
 @layer base {
   html {
@@ -22,18 +21,6 @@
 
 .text-balance {
   text-wrap: balance;
-}
-
-/* Keep Leaflet map controls cleanly below modals/drawers */
-.leaflet-container {
-  z-index: 10;
-  font-family: inherit;
-}
-
-.leaflet-pane,
-.leaflet-top,
-.leaflet-bottom {
-  z-index: 10;
 }
 
 .pb-safe {

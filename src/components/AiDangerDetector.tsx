@@ -49,6 +49,50 @@ function fileToBase64(blob: Blob): Promise<string> {
   });
 }
 
+async function encodeImageForAnalysis(file: File): Promise<{ mimeType: string; dataBase64: string }> {
+  const mime = (file.type || 'image/jpeg').toLowerCase();
+  const isNativeWeb = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime);
+  if (isNativeWeb && file.size <= 900 * 1024) {
+    return {
+      mimeType: mime === 'image/jpg' ? 'image/jpeg' : mime,
+      dataBase64: await fileToBase64(file),
+    };
+  }
+  return new Promise((resolve, reject) => {
+    const objUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objUrl);
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        void fileToBase64(file).then((b64) => resolve({ mimeType: 'image/jpeg', dataBase64: b64 })).catch(reject);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const commaIdx = dataUrl.indexOf(',');
+      resolve({
+        mimeType: 'image/jpeg',
+        dataBase64: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl,
+      });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objUrl);
+      void fileToBase64(file)
+        .then((b64) => resolve({ mimeType: mime === 'image/jpg' ? 'image/jpeg' : mime, dataBase64: b64 }))
+        .catch(reject);
+    };
+    img.src = objUrl;
+  });
+}
+
 function getRiskStyle(level: DangerRiskLevel) {
   switch (level) {
     case 'safe':
@@ -108,16 +152,16 @@ export const AiDangerDetector: React.FC<AiDangerDetectorProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setError('Image is larger than 5 MB. Please choose a smaller photo.');
+    if (file.size > 15 * 1024 * 1024) {
+      setError('Image is larger than 15 MB. Please choose a smaller photo.');
       return;
     }
     try {
-      const dataBase64 = await fileToBase64(file);
+      const encoded = await encodeImageForAnalysis(file);
       setMediaAttachment({
         kind: 'photo',
-        mimeType: file.type || 'image/jpeg',
-        dataBase64,
+        mimeType: encoded.mimeType,
+        dataBase64: encoded.dataBase64,
       });
       setError(null);
     } catch (err) {
@@ -159,6 +203,11 @@ export const AiDangerDetector: React.FC<AiDangerDetectorProps> = ({
         const mimeType = (recorder.mimeType || 'audio/webm').split(';')[0];
         const blob = new Blob(chunks, { type: mimeType });
         if (blob.size > 0) {
+          if (blob.size > 4.5 * 1024 * 1024) {
+            setError('Recorded audio is larger than 4.5 MB. Please record a shorter clip.');
+            setIsRecording(false);
+            return;
+          }
           try {
             const dataBase64 = await fileToBase64(blob);
             setMediaAttachment({ kind: 'audio', mimeType, dataBase64 });
@@ -196,10 +245,17 @@ export const AiDangerDetector: React.FC<AiDangerDetectorProps> = ({
     setAnalyzing(true);
     setError(null);
 
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 35000);
+
     try {
       const response = await fetch('/api/analyze-danger', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
         body: JSON.stringify({
           situation: textToSend,
           language,
@@ -221,14 +277,74 @@ export const AiDangerDetector: React.FC<AiDangerDetectorProps> = ({
         }),
       });
 
-      const payload = (await response.json()) as DangerAnalysisResult & { error?: string };
-      if (!response.ok) {
-        throw new Error(payload.error || `Server returned ${response.status}`);
+      const rawText = await response.text();
+      let payload: (Partial<DangerAnalysisResult> & { error?: string }) | null = null;
+      if (rawText.trim()) {
+        try {
+          const parsed = JSON.parse(rawText) as unknown;
+          if (parsed && typeof parsed === 'object') {
+            payload = parsed as Partial<DangerAnalysisResult> & { error?: string };
+          }
+        } catch {
+          // Proxy, gateway, or server returned HTML/plain-text instead of JSON
+          payload = null;
+        }
       }
-      setResult(payload);
+
+      if (!response.ok || !payload) {
+        if (response.status === 413) {
+          throw new Error('Attached photo or audio clip is too large. Please use a smaller file.');
+        }
+        if (payload?.error) {
+          throw new Error(payload.error);
+        }
+        const trimmed = rawText.trim();
+        const looksLikeGatewayPage = /^<!doctype|<html|^the page\b/i.test(trimmed);
+        if (looksLikeGatewayPage || !payload) {
+          throw new Error(
+            `The server returned an unexpected response (HTTP ${response.status || 502}). Please retry in a moment — or tap SOS / Call 112 immediately in an emergency.`,
+          );
+        }
+        throw new Error(`AI analysis failed (HTTP ${response.status}). Please try again.`);
+      }
+
+      if (payload.error && !payload.summary) {
+        throw new Error(payload.error);
+      }
+
+      const validLevels: DangerRiskLevel[] = ['safe', 'caution', 'high', 'critical'];
+      const normalizedLevel: DangerRiskLevel =
+        payload.riskLevel && validLevels.includes(payload.riskLevel) ? payload.riskLevel : 'caution';
+      const normalizedScore =
+        typeof payload.riskScore === 'number' && Number.isFinite(payload.riskScore)
+          ? Math.max(0, Math.min(100, Math.round(payload.riskScore)))
+          : 50;
+      const normalizedSummary =
+        typeof payload.summary === 'string' && payload.summary.trim()
+          ? payload.summary.trim()
+          : 'Situational assessment completed. Stay alert and keep emergency options ready.';
+      const normalizedActions = Array.isArray(payload.immediateActions)
+        ? payload.immediateActions.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+        : [];
+
+      setResult({
+        riskLevel: normalizedLevel,
+        riskScore: normalizedScore,
+        summary: normalizedSummary,
+        immediateActions:
+          normalizedActions.length > 0
+            ? normalizedActions
+            : ['Move toward a well-lit public place and keep 112 / SOS ready.'],
+        recommendedAction: payload.recommendedAction || 'safe_route',
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to complete AI danger detection.');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setError('AI request timed out. Please try again — or tap SOS / Call 112 in an emergency.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to complete AI danger detection.');
+      }
     } finally {
+      window.clearTimeout(timer);
       setAnalyzing(false);
     }
   };
@@ -287,7 +403,7 @@ export const AiDangerDetector: React.FC<AiDangerDetectorProps> = ({
             <input
               ref={photoInputRef}
               type="file"
-              accept="image/jpeg,image/png,image/webp"
+              accept="image/*"
               onChange={(e) => void handlePhotoSelected(e)}
               className="hidden"
             />

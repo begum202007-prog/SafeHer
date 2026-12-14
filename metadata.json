@@ -1,6 +1,6 @@
 {
   "name": "WomenSafe",
   "description": "WomenSafe – Women Safety and Emergency Alert System with real-time GPS tracking, instant SOS alerts, nearby police station locator, emergency contacts, Indian helplines, and multilingual support.",
-  "requestFramePermissions": ["geolocation", "microphone"],
+  "requestFramePermissions": ["geolocation", "microphone", "camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

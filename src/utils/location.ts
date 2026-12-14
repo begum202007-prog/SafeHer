@@ -8,6 +8,24 @@ export function buildDirectionsLink(lat: number, lng: number): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(6)},${lng.toFixed(6)}`;
 }
 
+function checkAndNotifyQuotaExceeded(status: number, payload?: unknown): boolean {
+  const errStatus =
+    payload && typeof payload === 'object' && 'error' in payload
+      ? (payload as { error?: { status?: string } }).error?.status
+      : undefined;
+  const flagged =
+    payload && typeof payload === 'object' && 'quotaExceeded' in payload
+      ? Boolean((payload as { quotaExceeded?: boolean }).quotaExceeded)
+      : false;
+  if (status === 429 || flagged || errStatus === 'RESOURCE_EXHAUSTED') {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+    }
+    return true;
+  }
+  return false;
+}
+
 function requestPosition(options: PositionOptions): Promise<GpsPosition> {
   return new Promise((resolve, reject) => {
     if (!('geolocation' in navigator)) {
@@ -33,30 +51,169 @@ function requestPosition(options: PositionOptions): Promise<GpsPosition> {
   });
 }
 
-export async function getCurrentGpsPosition(): Promise<GpsPosition> {
-  try {
-    return await requestPosition({
-      enableHighAccuracy: true,
-      timeout: 5500,
-      maximumAge: 30000,
-    });
-  } catch (err) {
-    const geoErr = err as GeolocationPositionError | undefined;
-    // If permission was explicitly denied, do not retry; otherwise fall back to network/Wi-Fi accuracy
-    if (geoErr && geoErr.code === 1) {
-      throw new Error('Location permission denied. Please allow Location access in your browser.');
+function acquireBestGpsPosition(
+  maxWaitMs = 8500,
+  targetAccuracyMeters = 40,
+): Promise<GpsPosition> {
+  return new Promise((resolve, reject) => {
+    if (!('geolocation' in navigator)) {
+      reject(new Error('Geolocation is not supported by this browser.'));
+      return;
     }
-    try {
-      return await requestPosition({
+
+    let settled = false;
+    let bestPos: GpsPosition | null = null;
+    let lastError: GeolocationPositionError | null = null;
+    let watchId: number | null = null;
+    let waitTimer: number | null = null;
+
+    const cleanup = () => {
+      if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+      if (waitTimer !== null) {
+        window.clearTimeout(waitTimer);
+        waitTimer = null;
+      }
+    };
+
+    const finishSuccess = (pos: GpsPosition) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(pos);
+    };
+
+    const finishTimeoutOrError = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (bestPos) {
+        resolve(bestPos);
+        return;
+      }
+      if (lastError && lastError.code === 1) {
+        reject(new Error('Location permission denied. Please allow Location access in your browser.'));
+        return;
+      }
+      // Last-resort network/Wi-Fi fallback only if high-accuracy yielded zero samples
+      requestPosition({
         enableHighAccuracy: false,
-        timeout: 9000,
-        maximumAge: 180000,
-      });
-    } catch (fallbackErr) {
-      const msg = fallbackErr instanceof Error ? fallbackErr.message : 'Unable to retrieve GPS coordinates.';
-      throw new Error(msg);
+        timeout: 7000,
+        maximumAge: 60000,
+      })
+        .then(resolve)
+        .catch((fallbackErr) => {
+          const msg =
+            fallbackErr instanceof Error
+              ? fallbackErr.message
+              : lastError?.message || 'Unable to retrieve GPS coordinates.';
+          reject(new Error(msg));
+        });
+    };
+
+    waitTimer = window.setTimeout(finishTimeoutOrError, maxWaitMs);
+
+    watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const candidate: GpsPosition = {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          speed: pos.coords.speed,
+          heading: pos.coords.heading,
+          timestamp: pos.timestamp,
+        };
+        if (!bestPos || candidate.accuracy < bestPos.accuracy) {
+          bestPos = candidate;
+        }
+        if (candidate.accuracy <= targetAccuracyMeters) {
+          finishSuccess(candidate);
+        }
+      },
+      (err) => {
+        lastError = err;
+        if (err.code === 1) {
+          finishTimeoutOrError();
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: maxWaitMs,
+        maximumAge: 0,
+      },
+    );
+  });
+}
+
+export async function getCurrentGpsPosition(): Promise<GpsPosition> {
+  return acquireBestGpsPosition(9000, 45);
+}
+
+export async function getFreshHighAccuracyPosition(): Promise<GpsPosition> {
+  return acquireBestGpsPosition(15000, 25);
+}
+
+/**
+ * Keeps watching high-accuracy GPS in the background when the initial fix is coarse (>65m),
+ * delivering progressively sharper real satellite coordinates until target accuracy is reached.
+ * Returns a stop function.
+ */
+export function refineGpsInBackground(
+  onImprovedPosition: (pos: GpsPosition) => void,
+  initialAccuracyMeters: number,
+  targetAccuracyMeters = 45,
+  maxWaitMs = 25000,
+): () => void {
+  if (!('geolocation' in navigator)) return () => {};
+
+  let bestAccuracy = initialAccuracyMeters;
+  let stopped = false;
+  let watchId: number | null = null;
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (watchId !== null) {
+      navigator.geolocation.clearWatch(watchId);
+      watchId = null;
     }
-  }
+    window.clearTimeout(timer);
+  };
+
+  const timer = window.setTimeout(stop, maxWaitMs);
+
+  watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      if (stopped) return;
+      const candidate: GpsPosition = {
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+        speed: pos.coords.speed,
+        heading: pos.coords.heading,
+        timestamp: pos.timestamp,
+      };
+      if (candidate.accuracy < bestAccuracy * 0.85 || candidate.accuracy <= targetAccuracyMeters) {
+        bestAccuracy = candidate.accuracy;
+        onImprovedPosition(candidate);
+        if (candidate.accuracy <= targetAccuracyMeters) {
+          stop();
+        }
+      }
+    },
+    () => {
+      // Silently stop background refinement on watch error; primary fix remains active
+    },
+    {
+      enableHighAccuracy: true,
+      timeout: maxWaitMs,
+      maximumAge: 0,
+    },
+  );
+
+  return stop;
 }
 
 export function buildSmsUri(phoneNumbers: string[], body: string): string {
@@ -111,6 +268,15 @@ interface NominatimAddress {
   house_number?: string;
   road?: string;
   pedestrian?: string;
+  college?: string;
+  university?: string;
+  school?: string;
+  campus?: string;
+  amenity?: string;
+  building?: string;
+  hospital?: string;
+  office?: string;
+  tourism?: string;
   neighbourhood?: string;
   suburb?: string;
   city_district?: string;
@@ -138,6 +304,7 @@ function formatNominatimParts(
   displayName: string | undefined,
   latitude: number,
   longitude: number,
+  placeName?: string,
 ): LiveAddress {
   const roadPart = [addr?.house_number, addr?.road || addr?.pedestrian].filter(Boolean).join(' ');
   const areaPart = addr?.neighbourhood || addr?.suburb || addr?.city_district;
@@ -145,14 +312,47 @@ function formatNominatimParts(
   const statePart = addr?.state;
   const postcode = addr?.postcode;
 
-  const cleanParts = [roadPart, areaPart, cityPart, statePart, postcode].filter(Boolean);
+  const rawLandmark =
+    addr?.college ||
+    addr?.university ||
+    addr?.school ||
+    addr?.campus ||
+    addr?.hospital ||
+    addr?.amenity ||
+    addr?.building ||
+    addr?.office ||
+    addr?.tourism ||
+    placeName ||
+    '';
+
+  const landmarkPart =
+    rawLandmark &&
+    rawLandmark.toLowerCase() !== roadPart.toLowerCase() &&
+    rawLandmark.toLowerCase() !== (areaPart || '').toLowerCase() &&
+    rawLandmark.toLowerCase() !== (cityPart || '').toLowerCase()
+      ? rawLandmark.trim()
+      : '';
+
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const part of [landmarkPart, roadPart, areaPart, cityPart, statePart, postcode]) {
+    const cleaned = part?.trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(cleaned);
+  }
+
   const formatted =
-    cleanParts.length > 0
-      ? cleanParts.join(', ')
+    deduped.length > 0
+      ? deduped.join(', ')
       : displayName || `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
 
-  const shortParts = [roadPart || areaPart, cityPart].filter(Boolean);
-  const shortName = shortParts.length > 0 ? shortParts.join(', ') : formatted;
+  const shortParts = [landmarkPart || roadPart || areaPart, landmarkPart ? areaPart || cityPart : cityPart].filter(
+    Boolean,
+  );
+  const shortName = Array.from(new Set(shortParts)).join(', ') || formatted;
 
   return {
     formatted,
@@ -188,6 +388,9 @@ export async function reverseGeocodePoint(
         pointAddressCache.set(cacheKey, data);
         return data;
       }
+    } else {
+      const errBody = await apiRes.json().catch(() => null);
+      checkAndNotifyQuotaExceeded(apiRes.status, errBody);
     }
   } catch {
     // Fall back to direct Photon/Nominatim below
@@ -196,7 +399,7 @@ export async function reverseGeocodePoint(
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 8000);
-    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`;
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1&namedetails=1`;
     const response = await fetch(url, {
       headers: { Accept: 'application/json' },
       signal: controller.signal,
@@ -205,7 +408,7 @@ export async function reverseGeocodePoint(
 
     if (!response.ok) return null;
     const data = (await response.json()) as NominatimResponse;
-    const resolved = formatNominatimParts(data.address, data.display_name, latitude, longitude);
+    const resolved = formatNominatimParts(data.address, data.display_name, latitude, longitude, data.name);
     pointAddressCache.set(cacheKey, resolved);
     return resolved;
   } catch {
@@ -222,8 +425,8 @@ export async function reverseGeocodeLocation(
   if (
     !force &&
     cachedUserAddress &&
-    haversineDistanceMeters(cachedUserAddress.latitude, cachedUserAddress.longitude, latitude, longitude) < 45 &&
-    now - lastUserGeocodeTimestamp < 20000
+    haversineDistanceMeters(cachedUserAddress.latitude, cachedUserAddress.longitude, latitude, longitude) < 35 &&
+    now - lastUserGeocodeTimestamp < 15000
   ) {
     return cachedUserAddress;
   }
@@ -248,8 +451,8 @@ interface OverpassElement {
 
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
-  'https://overpass.openstreetmap.fr/api/interpreter',
 ];
 
 function extractOsmAddress(tags: Record<string, string> | undefined): string | null {
@@ -367,6 +570,31 @@ export async function fetchNearbyPoliceStations(
   longitude: number,
   radiusMeters = 5000,
 ): Promise<PoliceStation[]> {
+  // 1. Primary: Google Maps Platform Places API (New) via server proxy
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 10000);
+    const apiRes = await fetch(
+      `/api/nearby-police?lat=${latitude.toFixed(6)}&lng=${longitude.toFixed(6)}&radius=${Math.round(radiusMeters)}`,
+      { signal: controller.signal },
+    );
+    window.clearTimeout(timer);
+    const payload = (await apiRes.json().catch(() => ({}))) as {
+      stations?: PoliceStation[];
+      provider?: string;
+      quotaExceeded?: boolean;
+      fallbackToOsm?: boolean;
+    };
+    checkAndNotifyQuotaExceeded(apiRes.status, payload);
+    if (apiRes.ok && Array.isArray(payload.stations)) {
+      if (payload.stations.length > 0 || payload.provider === 'google_places') {
+        return payload.stations;
+      }
+    }
+  } catch {
+    // Fall through to Overpass/Nominatim backup
+  }
+
   const query = `
 [out:json][timeout:20];
 (
@@ -503,10 +731,10 @@ export async function geocodeDestination(
   const trimmed = query.trim();
   if (!trimmed) return [];
 
-  // 1. Try server-side geocoder first (Nominatim + Photon with User-Agent)
+  // 1. Try server-side geocoder first (Nominatim + Photon + Google Search grounding fallback)
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 11000);
+    const timer = window.setTimeout(() => controller.abort(), 18000);
     const nearParams =
       typeof nearLat === 'number' && typeof nearLng === 'number'
         ? `&lat=${nearLat.toFixed(5)}&lng=${nearLng.toFixed(5)}`
@@ -518,12 +746,13 @@ export async function geocodeDestination(
     window.clearTimeout(timer);
     if (apiRes.ok) {
       const payload = (await apiRes.json()) as { places?: GeocodedPlace[] };
-      if (payload.places && payload.places.length > 0) {
-        return payload.places;
-      }
+      return payload.places || [];
+    } else {
+      const errBody = await apiRes.json().catch(() => null);
+      checkAndNotifyQuotaExceeded(apiRes.status, errBody);
     }
   } catch {
-    // Fall back to direct Photon / Nominatim below
+    // Fall back to direct Photon / Nominatim below if server endpoint unreachable
   }
 
   // 2. Direct Photon fallback
@@ -645,6 +874,9 @@ async function fetchOsrmRoutes(
       if (json.routes && json.routes.length > 0) {
         return json.routes;
       }
+    } else {
+      const errBody = await apiRes.json().catch(() => null);
+      checkAndNotifyQuotaExceeded(apiRes.status, errBody);
     }
   } catch {
     // Fall back to direct public OSRM endpoints below
