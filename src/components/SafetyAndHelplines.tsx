@@ -10,29 +10,15 @@ import {
   Siren,
 } from 'lucide-react';
 import type { TranslationBundle } from '../i18n/translations';
-import type {
-  GpsPosition,
-  HelplineItem,
-  LanguageCode,
-  LiveAddress,
-  PoliceStation,
-} from '../types';
-import { AiDangerDetector } from './AiDangerDetector';
+import type { HelplineItem } from '../types';
 import { FakeCallPanel } from './FakeCallSystem';
 
 interface SafetyAndHelplinesProps {
   helplinesT: TranslationBundle['helplines'];
   tipsT: TranslationBundle['safetyTips'];
-  aiDangerT: TranslationBundle['aiDanger'];
   fakeCallT: TranslationBundle['fakeCall'];
-  language: LanguageCode;
-  gps: GpsPosition | null;
-  liveAddress: LiveAddress | null;
-  nearestStation: PoliceStation | null;
-  focusSection: 'ai-danger' | 'fake-call' | null;
+  focusSection: 'fake-call' | null;
   onFocusHandled: () => void;
-  onEscalateSos: () => void;
-  onEscalateSafeRoute: () => void;
   // Fake Call Panel props
   selectedPresetIdx: number;
   callerName: string;
@@ -88,16 +74,9 @@ function renderHelplineIcon(key: HelplineItem['key']) {
 export const SafetyAndHelplines: React.FC<SafetyAndHelplinesProps> = ({
   helplinesT,
   tipsT,
-  aiDangerT,
   fakeCallT,
-  language,
-  gps,
-  liveAddress,
-  nearestStation,
   focusSection,
   onFocusHandled,
-  onEscalateSos,
-  onEscalateSafeRoute,
   selectedPresetIdx,
   callerName,
   callerPhone,
@@ -112,14 +91,10 @@ export const SafetyAndHelplines: React.FC<SafetyAndHelplinesProps> = ({
 }) => {
   const [selectedCat, setSelectedCat] = useState<TipCategoryKey>('all');
   const [failedImgs, setFailedImgs] = useState<Record<string, boolean>>({});
-  const aiDangerRef = useRef<HTMLDivElement | null>(null);
   const fakeCallRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (focusSection === 'ai-danger') {
-      aiDangerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      onFocusHandled();
-    } else if (focusSection === 'fake-call') {
+    if (focusSection === 'fake-call') {
       fakeCallRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       onFocusHandled();
     }
@@ -137,20 +112,6 @@ export const SafetyAndHelplines: React.FC<SafetyAndHelplinesProps> = ({
 
   return (
     <div className="space-y-12">
-      {/* AI Danger Detection */}
-      <div ref={aiDangerRef}>
-        <AiDangerDetector
-          t={aiDangerT}
-          language={language}
-          gps={gps}
-          liveAddress={liveAddress}
-          nearestStation={nearestStation}
-          onEscalateSos={onEscalateSos}
-          onEscalateFakeCall={onStartFakeCall}
-          onEscalateSafeRoute={onEscalateSafeRoute}
-        />
-      </div>
-
       {/* Fake Call Escape Simulator & How to Use Guide */}
       <div ref={fakeCallRef}>
         <FakeCallPanel

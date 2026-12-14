@@ -98,7 +98,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [autoSearchPolice, setAutoSearchPolice] = useState(false);
   const [autoSafeRouteNearest, setAutoSafeRouteNearest] = useState(false);
-  const [safetyFocus, setSafetyFocus] = useState<'ai-danger' | 'fake-call' | null>(null);
+  const [safetyFocus, setSafetyFocus] = useState<'fake-call' | null>(null);
 
   // Firebase Auth & Data State
   const [user, setUser] = useState<User | null>(null);
@@ -807,7 +807,7 @@ export default function App() {
   const handleNavigate = (
     tab: ActiveTab,
     openPolice = false,
-    focusSection?: 'ai-danger' | 'fake-call',
+    focusSection?: 'fake-call',
   ) => {
     setActiveTab(tab);
     if (openPolice) {
@@ -1139,16 +1139,9 @@ export default function App() {
           <SafetyAndHelplines
             helplinesT={t.helplines}
             tipsT={t.safetyTips}
-            aiDangerT={t.aiDanger}
             fakeCallT={t.fakeCall}
-            language={language}
-            gps={gps}
-            liveAddress={liveAddress}
-            nearestStation={nearbyStations[0] || null}
             focusSection={safetyFocus}
             onFocusHandled={() => setSafetyFocus(null)}
-            onEscalateSos={() => void executeSosAndAutoSiren()}
-            onEscalateSafeRoute={handleOpenSafeRouteNearest}
             selectedPresetIdx={fakePresetIdx}
             callerName={fakeCallerName}
             callerPhone={fakeCallerPhone}

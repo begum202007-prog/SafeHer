@@ -11,7 +11,6 @@ import {
   Route,
   Share2,
   ShieldCheck,
-  Sparkles,
   Users,
   Volume2,
   VolumeX,
@@ -51,7 +50,7 @@ interface HomeDashboardProps {
   onRefreshGps: () => void;
   onStartQuickFakeCall: () => void;
   onOpenSafeRouteNearest: () => void;
-  onNavigate: (tab: ActiveTab, openPolice?: boolean, focusSection?: 'ai-danger' | 'fake-call') => void;
+  onNavigate: (tab: ActiveTab, openPolice?: boolean, focusSection?: 'fake-call') => void;
 }
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
@@ -306,20 +305,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <div className="min-w-0">
               <div className="font-bold text-slate-900 text-base truncate">{t.fakeCall.quickTriggerLabel}</div>
               <div className="text-xs text-slate-500 mt-0.5 truncate">{t.fakeCall.howToUseTitle}</div>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('safety', false, 'ai-danger')}
-            className="min-h-[88px] text-left rounded-2xl bg-white border border-slate-200 p-5 hover:border-pink-300 hover:bg-pink-50/40 transition-colors flex items-center gap-4 cursor-pointer"
-          >
-            <div className="w-12 h-12 rounded-xl bg-pink-100 text-pink-700 flex items-center justify-center shrink-0">
-              <Sparkles className="w-6 h-6" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-bold text-slate-900 text-base truncate">{t.aiDanger.title}</div>
-              <div className="text-xs text-slate-500 mt-0.5 truncate">Gemini AI</div>
             </div>
           </button>
 

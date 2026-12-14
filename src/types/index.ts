@@ -116,15 +116,3 @@ export interface SafeRouteOption {
   destinationLng: number;
   googleMapsUrl: string;
 }
-
-export type DangerRiskLevel = 'safe' | 'caution' | 'high' | 'critical';
-export type DangerRecommendedAction = 'none' | 'safe_route' | 'fake_call' | 'police_100' | 'sos_siren';
-
-export interface DangerAnalysisResult {
-  riskLevel: DangerRiskLevel;
-  riskScore: number;
-  summary: string;
-  immediateActions: string[];
-  recommendedAction: DangerRecommendedAction;
-}
-

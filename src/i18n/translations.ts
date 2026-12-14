@@ -282,38 +282,6 @@ export interface TranslationBundle {
     howToUseSteps: string[];
     browserNote: string;
   };
-  aiDanger: {
-    title: string;
-    subtitle: string;
-    inputLabel: string;
-    inputPlaceholder: string;
-    quickScenariosLabel: string;
-    quickScenarios: string[];
-    attachPhoto: string;
-    recordAudio: string;
-    stopRecording: string;
-    recordingNow: string;
-    clearMedia: string;
-    photoAttached: string;
-    audioAttached: string;
-    includeLocationLabel: string;
-    analyzeBtn: string;
-    analyzingBtn: string;
-    riskScoreLabel: string;
-    summaryLabel: string;
-    immediateStepsLabel: string;
-    riskLevels: {
-      safe: string;
-      caution: string;
-      high: string;
-      critical: string;
-    };
-    escalateSos: string;
-    escalatePolice: string;
-    escalateFakeCall: string;
-    escalateSafeRoute: string;
-    disclaimer: string;
-  };
 }
 
 export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
@@ -667,43 +635,6 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       ],
       browserNote: 'Works directly inside your active browser/PWA screen with real Web Audio ringtone & SpeechSynthesis voice.',
     },
-    aiDanger: {
-      title: 'AI Danger Detection',
-      subtitle: 'Powered by Gemini AI — describe what is happening or attach a photo / short ambient audio clip to assess immediate threat level and safety actions.',
-      inputLabel: 'Describe your situation',
-      inputPlaceholder: 'e.g., A stranger has been following me for two streets and the road ahead has no streetlights...',
-      quickScenariosLabel: 'Quick scenarios',
-      quickScenarios: [
-        'Someone has been following me on foot for 5 minutes',
-        'Cab driver took an unexpected dark detour and ignored my stop request',
-        'I am stranded alone near a dimly lit bus stop late at night',
-        'Two people are arguing aggressively outside my apartment gate',
-      ],
-      attachPhoto: 'Attach Photo',
-      recordAudio: 'Record 8s Audio',
-      stopRecording: 'Stop Audio',
-      recordingNow: 'Recording ambient audio...',
-      clearMedia: 'Remove attachment',
-      photoAttached: 'Photo attached for AI inspection',
-      audioAttached: 'Audio clip recorded for AI inspection',
-      includeLocationLabel: 'Live GPS, street address & nearest police context attached automatically',
-      analyzeBtn: 'Analyze Danger Level',
-      analyzingBtn: 'Analyzing situation...',
-      riskScoreLabel: 'Risk Score',
-      summaryLabel: 'AI Risk Assessment',
-      immediateStepsLabel: 'Recommended Immediate Steps',
-      riskLevels: {
-        safe: 'Low Risk / Safe',
-        caution: 'Caution Advised',
-        high: 'High Danger Risk',
-        critical: 'Critical Emergency',
-      },
-      escalateSos: 'Trigger SOS + Siren',
-      escalatePolice: 'Call Police 100 / 112',
-      escalateFakeCall: 'Start Fake Call',
-      escalateSafeRoute: 'Open Safe Route',
-      disclaimer: 'AI assessment assists rapid decision-making—never wait for analysis if you feel physically threatened; dial 112 or 100 immediately.',
-    },
   },
   hi: {
     brandName: 'वुमनसेफ (WomenSafe)',
@@ -1054,43 +985,6 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
         '4. तेज़ी से किसी खुली दुकान, भीड़ या पुलिस चौकी की ओर बढ़ें। खतरा बना रहे तो तुरंत SOS या 100/112 दबाएं।',
       ],
       browserNote: 'खुले ब्राउज़र/PWA में असली Web Audio रिंगटोन और स्पीच सिंथेसिस के साथ काम करता है।',
-    },
-    aiDanger: {
-      title: 'AI खतरा पहचान प्रणाली',
-      subtitle: 'Gemini AI द्वारा संचालित — अपनी स्थिति लिखें या फोटो / 8 सेकंड का ऑडियो जोड़कर तुरंत खतरे का स्तर और सुरक्षा कदम जानें।',
-      inputLabel: 'अपनी स्थिति बताएं',
-      inputPlaceholder: 'जैसे: कोई व्यक्ति दो गलियों से मेरा पीछा कर रहा है और आगे सड़क पर अंधेरा है...',
-      quickScenariosLabel: 'त्वरित स्थितियाँ',
-      quickScenarios: [
-        'कोई व्यक्ति 5 मिनट से पैदल मेरा पीछा कर रहा है',
-        'कैब ड्राइवर ने बिना बताए सुनसान रास्ता ले लिया है',
-        'मैं रात में कम रोशनी वाले बस स्टॉप के पास अकेली हूँ',
-        'मेरे घर के गेट के बाहर दो लोग आक्रामक बहस कर रहे हैं',
-      ],
-      attachPhoto: 'फोटो जोड़ें',
-      recordAudio: '8s ऑडियो रिकॉर्ड करें',
-      stopRecording: 'रिकॉर्डिंग रोकें',
-      recordingNow: 'आसपास की आवाज़ रिकॉर्ड हो रही है...',
-      clearMedia: 'मीडिया हटाएं',
-      photoAttached: 'AI जांच के लिए फोटो जुड़ा है',
-      audioAttached: 'AI जांच के लिए ऑडियो क्लिप जुड़ा है',
-      includeLocationLabel: 'लाइव GPS, सड़क पता और नज़दीकी पुलिस विवरण स्वतः शामिल हैं',
-      analyzeBtn: 'खतरे का स्तर जांचें',
-      analyzingBtn: 'स्थिति का विश्लेषण जारी...',
-      riskScoreLabel: 'खतरा स्कोर',
-      summaryLabel: 'AI जोखिम आकलन',
-      immediateStepsLabel: 'तुरंत करने योग्य कदम',
-      riskLevels: {
-        safe: 'कम जोखिम / सुरक्षित',
-        caution: 'सावधानी बरतें',
-        high: 'उच्च खतरा',
-        critical: 'अत्यंत गंभीर आपातकाल',
-      },
-      escalateSos: 'SOS + सायरन चलाएं',
-      escalatePolice: 'पुलिस 100 / 112 कॉल',
-      escalateFakeCall: 'फेक कॉल शुरू करें',
-      escalateSafeRoute: 'सुरक्षित मार्ग देखें',
-      disclaimer: 'AI जांच त्वरित मदद के लिए है — शारीरिक खतरे में तुरंत 112 या 100 पर कॉल करें।',
     },
   },
   kn: {
@@ -1443,43 +1337,6 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       ],
       browserNote: 'ತೆರೆದ ಬ್ರೌಸರ್/PWA ಒಳಗೆ ನೈಜ Web Audio ರಿಂಗ್‌ಟೋನ್ ಮತ್ತು ಧ್ವನಿಯೊಂದಿಗೆ ಕಾರ್ಯನಿರ್ವಹಿಸುತ್ತದೆ.',
     },
-    aiDanger: {
-      title: 'AI ಅಪಾಯ ಪತ್ತೆ ವ್ಯವಸ್ಥೆ',
-      subtitle: 'Gemini AI ಚಾಲಿತ — ನಿಮ್ಮ ಪರಿಸ್ಥಿತಿಯನ್ನು ವಿವರಿಸಿ ಅಥವಾ ಫೋಟೋ / 8 ಸೆಕೆಂಡ್ ಆಡಿಯೋ ಸೇರಿಸಿ ತಕ್ಷಣದ ಅಪಾಯ ಮಟ್ಟ ತಿಳಿಯಿರಿ.',
-      inputLabel: 'ನಿಮ್ಮ ಪರಿಸ್ಥಿತಿಯನ್ನು ವಿವರಿಸಿ',
-      inputPlaceholder: 'ಉದಾ: ಯಾರೋ ಎರಡು ಬೀದಿಗಳಿಂದ ನನ್ನನ್ನು ಹಿಂಬಾಲಿಸುತ್ತಿದ್ದಾರೆ ಮತ್ತು ಮುಂದೆ ರಸ್ತೆಯಲ್ಲಿ ಕತ್ತಲಿದೆ...',
-      quickScenariosLabel: 'ತ್ವರಿತ ಸನ್ನಿವೇಶಗಳು',
-      quickScenarios: [
-        'ಯಾರೋ 5 ನಿಮಿಷಗಳಿಂದ ನನ್ನನ್ನು ನಡೆದುಕೊಂಡು ಹಿಂಬಾಲಿಸುತ್ತಿದ್ದಾರೆ',
-        'ಕ್ಯಾಬ್ ಚಾಲಕ ಕತ್ತಲೆಯ ಬೇರೆ ದಾರಿಯಲ್ಲಿ ಹೋಗುತ್ತಿದ್ದಾನೆ',
-        'ರಾತ್ರಿ ಕಡಿಮೆ ಬೆಳಕಿರುವ ಬಸ್ ನಿಲ್ದಾಣದಲ್ಲಿ ನಾನು ಒಬ್ಬಳೇ ಇದ್ದೇನೆ',
-        'ನನ್ನ ಮನೆಯ ಗೇಟ್ ಹೊರಗೆ ಇಬ್ಬರು ಜೋರಾಗಿ ಜಗಳವಾಡುತ್ತಿದ್ದಾರೆ',
-      ],
-      attachPhoto: 'ಫೋಟೋ ಸೇರಿಸಿ',
-      recordAudio: '8s ಆಡಿಯೋ ರೆಕಾರ್ಡ್',
-      stopRecording: 'ರೆಕಾರ್ಡಿಂಗ್ ನಿಲ್ಲಿಸಿ',
-      recordingNow: 'ಸುತ್ತಮುತ್ತಲಿನ ಶಬ್ದ ರೆಕಾರ್ಡ್ ಆಗುತ್ತಿದೆ...',
-      clearMedia: 'ತೆಗೆದುಹಾಕಿ',
-      photoAttached: 'AI ಪರಿಶೀಲನೆಗೆ ಫೋಟೋ ಲಗತ್ತಿಸಲಾಗಿದೆ',
-      audioAttached: 'AI ಪರಿಶೀಲನೆಗೆ ಆಡಿಯೋ ರೆಕಾರ್ಡ್ ಆಗಿದೆ',
-      includeLocationLabel: 'ಲೈವ್ GPS, ವಿಳಾಸ ಮತ್ತು ಹತ್ತಿರದ ಪೊಲೀಸ್ ಮಾಹಿತಿ ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಸೇರುತ್ತದೆ',
-      analyzeBtn: 'ಅಪಾಯ ಮಟ್ಟ ಪರಿಶೀಲಿಸಿ',
-      analyzingBtn: 'ಪರಿಸ್ಥಿತಿ ವಿಶ್ಲೇಷಿಸಲಾಗುತ್ತಿದೆ...',
-      riskScoreLabel: 'ಅಪಾಯ ಅಂಕ',
-      summaryLabel: 'AI ಅಪಾಯ ಮೌಲ್ಯಮಾಪನ',
-      immediateStepsLabel: 'ತಕ್ಷಣದ ಸುರಕ್ಷತಾ ಕ್ರಮಗಳು',
-      riskLevels: {
-        safe: 'ಕಡಿಮೆ ಅಪಾಯ / ಸುರಕ್ಷಿತ',
-        caution: 'ಎಚ್ಚರಿಕೆ ಅಗತ್ಯ',
-        high: 'ಹೆಚ್ಚಿನ ಅಪಾಯ',
-        critical: 'ತೀವ್ರ ತುರ್ತು ಅಪಾಯ',
-      },
-      escalateSos: 'SOS + ಸೈರನ್ ಪ್ರಾರಂಭಿಸಿ',
-      escalatePolice: 'ಪೊಲೀಸ್ 100 / 112 ಕರೆ',
-      escalateFakeCall: 'ಫೇಕ್ ಕಾಲ್ ಪ್ರಾರಂಭಿಸಿ',
-      escalateSafeRoute: 'ಸುರಕ್ಷಿತ ಮಾರ್ಗ ತೆರೆಯಿರಿ',
-      disclaimer: 'AI ಸಲಹೆ ವೇಗದ ನಿರ್ಧಾರಕ್ಕೆ ಸಹಾಯ ಮಾಡುತ್ತದೆ — ದೈಹಿಕ ಅಪಾಯವಿದ್ದರೆ ತಕ್ಷಣ 112 ಅಥವಾ 100 ಕ್ಕೆ ಕರೆ ಮಾಡಿ.',
-    },
   },
   ur: {
     brandName: 'وومن سیف (WomenSafe)',
@@ -1830,43 +1687,6 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
         '4. فوراً کسی کھلی دکان، ہجوم یا پولیس پوسٹ کی طرف چلیں؛ اگر خطرہ برقرار رہے تو فوری SOS یا 100/112 دبائیں۔',
       ],
       browserNote: 'کھلے براؤزر/PWA میں حقیقی Web Audio رنگ ٹون اور اسپیچ سنتھیسس کے ساتھ کام کرتا ہے۔',
-    },
-    aiDanger: {
-      title: 'AI خطرے کی شناخت',
-      subtitle: 'Gemini AI کے ذریعے — اپنی صورتحال بیان کریں یا تصویر / 8 سیکنڈ آڈیو کلپ منسلک کر کے فوری خطرے کا درجہ اور اقدامات جانیں۔',
-      inputLabel: 'اپنی صورتحال لکھیں',
-      inputPlaceholder: 'مثلاً: کوئی شخص دو گلیوں سے میرا پیچھا کر رہا ہے اور آگے سڑک پر اندھیرا ہے...',
-      quickScenariosLabel: 'فوری صورتحال',
-      quickScenarios: [
-        'کوئی شخص 5 منٹ سے پیدل میرا پیچھا کر رہا ہے',
-        'کیب ڈرائیور نے اچانک تاریک راستے پر گاڑی موڑ لی ہے',
-        'میں رات میں کم روشنی والے بس اسٹاپ کے پاس اکیلی ہوں',
-        'میرے گھر کے گیٹ کے باہر دو لوگ جارحانہ جھگڑا کر رہے ہیں',
-      ],
-      attachPhoto: 'تصویر منسلک کریں',
-      recordAudio: '8s آڈیو ریکارڈ کریں',
-      stopRecording: 'ریکارڈنگ روکیں',
-      recordingNow: 'اردگرد کی آواز ریکارڈ ہو رہی ہے...',
-      clearMedia: 'ہٹائیں',
-      photoAttached: 'AI جانچ کے لیے تصویر منسلک ہے',
-      audioAttached: 'AI جانچ کے لیے آڈیو کلپ موجود ہے',
-      includeLocationLabel: 'لائیو GPS، پتہ اور قریبی پولیس تفصیلات خودکار طور پر شامل ہیں',
-      analyzeBtn: 'خطرے کا جائزہ لیں',
-      analyzingBtn: 'صورتحال کا تجزیہ جاری ہے...',
-      riskScoreLabel: 'خطرہ اسکور',
-      summaryLabel: 'AI خطرے کا تجزیہ',
-      immediateStepsLabel: 'فوری حفاظتی اقدامات',
-      riskLevels: {
-        safe: 'کم خطرہ / محفوظ',
-        caution: 'احتیاط ضروری ہے',
-        high: 'زیادہ خطرہ',
-        critical: 'انتہائی سنگین ایمرجنسی',
-      },
-      escalateSos: 'SOS + سائرن چلائیں',
-      escalatePolice: 'پولیس 100 / 112 کال',
-      escalateFakeCall: 'فیک کال شروع کریں',
-      escalateSafeRoute: 'محفوظ راستہ کھولیں',
-      disclaimer: 'AI تجزیہ فوری فیصلے میں مدد کے لیے ہے — جسمانی خطرے کی صورت میں فوراً 112 یا 100 پر کال کریں۔',
     },
   },
 };
